@@ -25,13 +25,31 @@ class MassiveSearchService
         $this->httpTimeout = (int) config('services.scout.http_timeout', 8);
     }
 
-    public function search(string $prompt): array
+    public function search(string $prompt, ?int $customLimit = null): array
     {
         // Step 1: Translate natural language prompt into parameters via Ollama
         $params = $this->translatePromptToParameters($prompt);
-        $settore = $params['settore'] ?? $prompt;
+                        $settore = $params['settore'] ?? $prompt;
+        if (stripos($settore, 'macro settore') !== false || trim($settore) === '') {
+            $pLow = mb_strtolower($prompt);
+            if (preg_match('/\b(bar|caff|pub|pasticcer|gelater)\b/u', $pLow)) $settore = 'Bar & Caffetteria';
+            elseif (preg_match('/\b(pizzer|pizza|ristorant|trattori|osteri)\b/u', $pLow)) $settore = 'Ristorazione';
+            elseif (preg_match('/\b(parrucchier|barbier|estetic)\b/u', $pLow)) $settore = 'Benessere & Persona';
+            elseif (preg_match('/\b(officin|meccanic|carrozz|gommist)\b/u', $pLow)) $settore = 'Automotive';
+            elseif (preg_match('/\b(hotel|alberg|agriturism|b&b)\b/u', $pLow)) $settore = 'Ospitalità & Turismo';
+            else $settore = ucfirst($prompt);
+        }
+        if (stripos($settore, 'macro settore') !== false || trim($settore) === '') {
+            $pLow = mb_strtolower($prompt);
+            if (preg_match('/\b(bar|caff|pub|pasticcer|gelater)\b/u', $pLow)) $settore = 'Bar & Caffetteria';
+            elseif (preg_match('/\b(pizzer|pizza|ristorant|trattori|osteri)\b/u', $pLow)) $settore = 'Ristorazione';
+            elseif (preg_match('/\b(parrucchier|barbier|estetic)\b/u', $pLow)) $settore = 'Benessere & Persona';
+            elseif (preg_match('/\b(officin|meccanic|carrozz|gommist)\b/u', $pLow)) $settore = 'Automotive';
+            elseif (preg_match('/\b(hotel|alberg|agriturism|b&b)\b/u', $pLow)) $settore = 'Ospitalità & Turismo';
+            else $settore = ucfirst($prompt);
+        }
         $zona = $params['zona'] ?? 'Italia';
-        $limite = min((int) ($params['limite'] ?? 5), $this->maxResults);
+        $limite = $customLimit ?: min((int) ($params['limite'] ?? 5), $this->maxResults);
 
         Log::info('KESTREL MassiveSearchService translated prompt', [
             'prompt' => $prompt,
@@ -41,7 +59,7 @@ class MassiveSearchService
         ]);
 
         // Step 2: Try OverpassDiscoveryService as primary discovery source
-        $extractedCompanies = OverpassDiscoveryService::discover($settore, $zona, $limite);
+        $extractedCompanies = app(\App\Services\OverpassDiscoveryService::class)->discover($settore, $zona, $limite, $prompt);
 
         // Step 3: Fallback to Yahoo Search + Ollama extraction if Overpass returns empty
         if (empty($extractedCompanies)) {
@@ -157,7 +175,7 @@ class MassiveSearchService
             }
 
             // Dispatch EnrichEntityJob on Redis queue
-            EnrichEntityJob::dispatch($company);
+            EnrichEntityJob::dispatch($company, false);
 
             $createdCompanies[] = $company;
 
@@ -317,42 +335,29 @@ SYS;
     {
         $token = config('services.telegram.bot_token', env('TELEGRAM_BOT_TOKEN'));
         $chatId = config('services.telegram.chat_id', env('TELEGRAM_CHAT_ID'));
-
-        if (!$token || !$chatId) {
-            Log::warning('KESTREL Telegram batch notification skipped: missing token or chat_id');
-            return;
-        }
+        if (!$token || !$chatId) return;
 
         $count = count($companies);
-        $msg = "🚀 Motore di Ricerca Massivo Completato (Overpass API + Fallback Yahoo)\n"
-             . "🔍 Prompt: \"{$prompt}\"\n"
-             . "📦 Aziende reali scoperte e create: {$count}\n\n";
+        $msg = "🔍 Ricerca Massiva Completata\n📌 Query: \"{$prompt}\"\n\n";
 
         if ($count > 0) {
+            $msg .= "✅ Aziende trovate ({$count}):\n";
             foreach ($companies as $comp) {
-                $msg .= "• {$comp->ragione_sociale} " . ($comp->forma_giuridica ?? '') . " ({$comp->indirizzo})\n";
+                $loc = $comp->indirizzo ? " ({$comp->indirizzo})" : "";
+                $msg .= "• {$comp->ragione_sociale}{$loc}\n";
             }
-            $msg .= "\n⚙️ Tutti i job EnrichEntityJob sono stati accodati su Redis.";
+            $msg .= "\n🎯 Da approfondire e approvare sul Pannello di Controllo.";
         } else {
-            $msg .= "Nessuna nuova azienda trovata o estratta per questa ricerca.";
+            $msg .= "⚠️ Nessuna nuova azienda trovata per questa query.";
         }
 
         try {
             $url = sprintf('https://%s/bot%s/sendMessage', 'api.telegram.org', $token);
-            $response = Http::timeout(15)->post($url, [
-                'chat_id' => $chatId,
-                'text' => $msg,
-            ]);
-            if ($response->successful()) {
-                Log::info('KESTREL Telegram batch notification sent successfully', ['chat_id' => $chatId, 'count' => $count]);
-            } else {
-                Log::error('KESTREL Telegram batch notification failed', ['status' => $response->status(), 'body' => $response->body()]);
-            }
+            Http::timeout(15)->post($url, ['chat_id' => $chatId, 'text' => $msg]);
         } catch (\Throwable $e) {
             Log::error('KESTREL Telegram batch notification error', ['error' => $e->getMessage()]);
         }
     }
-
     protected function clean($val): ?string
     {
         if (!is_scalar($val)) return null;

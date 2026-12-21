@@ -17,7 +17,7 @@ class ExecuteMassiveSearchJob implements ShouldQueue
     public int $timeout = 300;
     public int $tries = 2;
 
-    public function __construct(public string $prompt)
+    public function __construct(public string $prompt, public int $limit = 5)
     {
     }
 

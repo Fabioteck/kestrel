@@ -29,6 +29,7 @@
 </head>
 <body class="bg-dark-bg text-slate-100 min-h-screen font-sans antialiased">
     <div class="max-w-7xl mx-auto px-4 py-8">
+        @include('partials.top-header')
         
         <!-- Breadcrumb / Back & Global Rubrica Link -->
         <div class="mb-6 flex items-center justify-between">
@@ -79,7 +80,7 @@
                     <span><i class="fa-solid fa-envelope-open-text mr-1 text-slate-500"></i> PEC: {{ $company->pec ?? 'N/D' }}</span> |
                     <span><i class="fa-solid fa-barcode mr-1 text-slate-500"></i> SDI: {{ $company->codice_sdi ?? 'N/D' }}</span> |
                     <span><i class="fa-solid fa-industry mr-1 text-slate-500"></i> Settore: {{ $company->settore ?? ($company->ateco ?? 'N/D') }}</span> |
-                    <span><i class="fa-solid fa-location-dot mr-1 text-slate-500"></i> {{ $company->indirizzo ?? 'Indirizzo non specificato' }}</span>
+                    <span><i class="fa-solid fa-location-dot mr-1 text-slate-500"></i> {{ $company->indirizzo ?? 'Indirizzo non specificato' }}</span> <span><i class="fa-solid fa-phone mr-1 text-emerald-400"></i> {{ $company->telefono_centralino ?? 'Tel: N/D' }}</span> <span><i class="fa-solid fa-envelope mr-1 text-sky-400"></i> {{ $company->email_generica ?? 'Email: N/D' }}</span>
                     @if($company->sito_web)
                         | <a href="{{ $company->sito_web }}" target="_blank" class="text-cyan-400 hover:underline"><i class="fa-solid fa-globe mr-1"></i> {{ $company->sito_web }}</a>
                     @endif
@@ -185,11 +186,7 @@
                     </div>
                 </div>
             </div>
-            <div class="flex flex-col gap-2 text-right">
-                <div class="text-sm text-slate-400">Telefono: <span class="text-slate-200 font-semibold">{{ $company->telefono_centralino ?? 'N/D' }}</span></div>
-                <div class="text-sm text-slate-400">Email: <span class="text-slate-200 font-semibold">{{ $company->email_generica ?? 'N/D' }}</span></div>
             </div>
-        </div>
 
         <!-- Grid Layout: Contacts & Deals & Documents -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-8 mb-8">
@@ -198,7 +195,7 @@
                 <div>
                     <div class="flex items-center justify-between mb-4">
                         <h2 class="text-lg font-bold flex items-center gap-2">
-                            <i class="fa-solid fa-address-book text-indigo-400"></i> Contatti & Decision Maker
+                            <i class="fa-solid fa-address-book text-indigo-400"></i> Contatti
                         </h2>
                         <div class="flex gap-2">
                             <button onclick="openAddContactModal()" class="bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs px-2.5 py-1 rounded transition" title="Aggiungi nuovo contatto">
@@ -295,9 +292,33 @@
 
             <!-- Deals -->
             <div class="bg-dark-card border border-dark-border rounded-xl p-6 shadow-xl">
-                <h2 class="text-lg font-bold mb-4 flex items-center gap-2">
-                    <i class="fa-solid fa-handshake text-emerald-400"></i> Trattative (Deals)
-                </h2>
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-lg font-bold flex items-center gap-2">
+                        <i class="fa-solid fa-handshake text-emerald-400"></i> Trattative
+                    </h2>
+                    <button type="button" onclick="document.getElementById('new-deal-form').classList.toggle('hidden')" class="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs px-2.5 py-1 rounded transition" title="Crea nuova trattativa">
+                        <i class="fa-solid fa-plus"></i> Nuova
+                    </button>
+                </div>
+
+                <form id="new-deal-form" action="{{ route('companies.deals.store', $company) }}" method="POST" class="hidden mb-4 p-3 bg-slate-900 border border-emerald-500/30 rounded-lg space-y-2 text-xs">
+                    @csrf
+                    <input type="text" name="fascia_proposta" required placeholder="Pacchetto / Fascia proposta *" value="Sito Web Professionale & SEO Locale" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+                    <div class="grid grid-cols-2 gap-2">
+                        <input type="number" step="0.01" name="valore_stimato" required value="1500" placeholder="Valore € *" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+                        <select name="stage" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+                            <option value="proposed">Proposto</option>
+                            <option value="audited">Approvato</option>
+                            <option value="contacted">Contattato</option>
+                            <option value="won">Vinto</option>
+                        </select>
+                    </div>
+                    <input type="text" name="modalita_pagamento" value="50% anticipo, 50% saldo a consegna" placeholder="Modalità pagamento" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+                    <div class="flex justify-end gap-2">
+                        <button type="button" onclick="document.getElementById('new-deal-form').classList.add('hidden')" class="px-2.5 py-1 rounded bg-slate-800 text-slate-300">Annulla</button>
+                        <button type="submit" class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Salva Deal</button>
+                    </div>
+                </form>
                 @if($company->deals->isEmpty())
                     <p class="text-slate-400 text-sm italic">Nessun deal registrato.</p>
                 @else
@@ -336,9 +357,17 @@
             <div class="flex flex-col gap-6">
                 <!-- Artefatti & Documenti -->
                 <div class="bg-dark-card border border-dark-border rounded-xl p-6 shadow-xl">
-                    <h2 class="text-lg font-bold mb-4 flex items-center gap-2">
-                        <i class="fa-solid fa-file-lines text-cyan-400"></i> Artefatti & Documenti
-                    </h2>
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-bold flex items-center gap-2">
+                            <i class="fa-solid fa-file-lines text-cyan-400"></i> Artefatti & Documenti
+                        </h2>
+                        <form action="{{ route('companies.artifacts.generate', $company) }}" method="POST" class="inline">
+                            @csrf
+                            <button type="submit" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition" title="Genera proposta e artefatti HTML/PDF">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> Genera
+                            </button>
+                        </form>
+                    </div>
                     @if($company->documents->isEmpty())
                         <p class="text-slate-400 text-sm italic">Nessun artefatto o documento registrato.</p>
                     @else

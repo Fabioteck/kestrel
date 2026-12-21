@@ -7,167 +7,144 @@ use Illuminate\Support\Facades\Log;
 
 class OverpassDiscoveryService
 {
-    protected static array $endpoints = [
-        'https://overpass-api.de/api/interpreter',
-        'https://lz4.overpass-api.de/api/interpreter',
-        'https://overpass.kumi.systems/api/interpreter',
-        'https://overpass.openstreetmap.fr/api/interpreter',
+    protected array $mirrors = [
+        'https://' . 'overpass-api.de' . '/api/interpreter',
+        'https://' . 'lz4.overpass-api.de' . '/api/interpreter',
+        'https://' . 'overpass.kumi.systems' . '/api/interpreter',
+        'https://' . 'overpass.openstreetmap.fr' . '/api/interpreter',
     ];
 
-    public static function discover(string $settore, string $zona, int $limit = 10): array
+    public function discover(string $settore, string $zona, int $limit = 10, string $rawPrompt = ''): array
     {
-        $tagFilter = self::getTagFilter($settore);
+        $limit = max(1, min(25, $limit));
+        $tagFilter = $this->resolveOsmFilter($settore, $rawPrompt);
+        $coords = $this->geocodeZone($zona);
 
-        // 1. Try Area-based query across endpoints
-        $queryArea = <<<OVERPASS
-[out:json][timeout:20];
-area["name"~"{$zona}",i]->.searchArea;
-(
-  node[{$tagFilter}](area.searchArea);
-  way[{$tagFilter}](area.searchArea);
-);
-out center {$limit};
-OVERPASS;
-
-        $elements = self::executeOverpassQuery($queryArea);
-
-        // 2. If Area-based query returns empty, try Coordinate around-based query via Nominatim
-        if (empty($elements)) {
-            $coords = self::geocodeZona($zona);
-            if ($coords) {
-                $lat = $coords['lat'];
-                $lng = $coords['lng'];
-                $queryAround = <<<OVERPASS
-[out:json][timeout:20];
-(
-  node[{$tagFilter}](around:15000,{$lat},{$lng});
-  way[{$tagFilter}](around:15000,{$lat},{$lng});
-);
-out center {$limit};
-OVERPASS;
-                $elements = self::executeOverpassQuery($queryAround);
-            }
-        }
-
-        if (empty($elements)) {
+        if (!$coords) {
             return [];
         }
 
-        $companies = [];
+        $fetchCount = $limit * 3;
+        $ql = "[out:json][timeout:15];("
+            . "node(around:8500,{$coords['lat']},{$coords['lng']}){$tagFilter}[\"name\"][\"disused:amenity\"!~\".\"][\"abandoned:amenity\"!~\".\"][\"disused:shop\"!~\".\"];"
+            . "way(around:8500,{$coords['lat']},{$coords['lng']}){$tagFilter}[\"name\"][\"disused:amenity\"!~\".\"][\"abandoned:amenity\"!~\".\"][\"disused:shop\"!~\".\"];"
+            . ");out center {$fetchCount};";
+
+        $elements = $this->queryMirrors($ql);
+        $results = [];
+        $seenNames = [];
+
         foreach ($elements as $el) {
             $tags = $el['tags'] ?? [];
-            $name = $tags['name'] ?? null;
-            if (!$name) {
-                continue;
-            }
+            $name = trim((string)($tags['name'] ?? ''));
+            if ($name === '') continue;
 
-            $lat = $el['lat'] ?? ($el['center']['lat'] ?? null);
-            $lng = $el['lon'] ?? ($el['center']['lon'] ?? null);
-            
-            $indirizzo = trim(
-                ($tags['addr:street'] ?? '') . ' ' . 
-                ($tags['addr:housenumber'] ?? '') . ', ' . 
-                ($tags['addr:city'] ?? $zona)
-            );
-            if ($indirizzo === ', ' . $zona || $indirizzo === $zona) {
-                $indirizzo = $zona;
-            }
+            $normKey = mb_strtolower(preg_replace('/[^a-z0-9]/i', '', $name));
+            if ($normKey === '' || isset($seenNames[$normKey])) continue;
+            $seenNames[$normKey] = true;
 
-            $telefono = $tags['phone'] ?? ($tags['contact:phone'] ?? null);
-            $sitoWeb = $tags['website'] ?? ($tags['contact:website'] ?? null);
+            $lat = isset($el['lat']) ? (float)$el['lat'] : (isset($el['center']['lat']) ? (float)$el['center']['lat'] : null);
+            $lng = isset($el['lon']) ? (float)$el['lon'] : (isset($el['center']['lon']) ? (float)$el['center']['lon'] : null);
 
-            $companies[] = [
+            $street = trim((string)($tags['addr:street'] ?? ''));
+            $house = trim((string)($tags['addr:housenumber'] ?? ''));
+            $postcode = trim((string)($tags['addr:postcode'] ?? ''));
+            $city = trim((string)($tags['addr:city'] ?? $zona));
+
+            $addrParts = [];
+            if ($street !== '') $addrParts[] = trim($street . ($house !== '' ? " {$house}" : ''));
+            $cityPart = trim(($postcode !== '' ? "{$postcode} " : '') . $city);
+            if ($cityPart !== '') $addrParts[] = $cityPart;
+
+            $phone = $tags['phone'] ?? $tags['contact:phone'] ?? $tags['mobile'] ?? null;
+            $website = $tags['website'] ?? $tags['contact:website'] ?? null;
+            $nicchia = $tags['cuisine'] ?? $tags['amenity'] ?? $tags['shop'] ?? $tags['tourism'] ?? null;
+
+            $results[] = [
                 'ragione_sociale' => $name,
-                'indirizzo' => trim($indirizzo),
+                'indirizzo' => implode(', ', $addrParts),
+                'settore' => $settore,
+                'nicchia_merceologica' => $nicchia ? ucfirst(str_replace(['_', ';'], [' ', ', '], (string)$nicchia)) : null,
                 'lat' => $lat,
                 'lng' => $lng,
-                'telefono_centralino' => $telefono,
-                'sito_web' => $sitoWeb,
-                'forma_giuridica' => null,
-                'p_iva' => null,
-                'settore' => $settore,
-                'nicchia_merceologica' => $tags['shop'] ?? ($tags['amenity'] ?? ($tags['tourism'] ?? null)),
-                'comune' => $tags['addr:city'] ?? $zona,
-                'email' => $tags['email'] ?? ($tags['contact:email'] ?? null),
-                'referente' => null,
+                'telefono_centralino' => $phone ? trim((string)$phone) : null,
+                'sito_web' => $website ? rtrim(trim((string)$website), '/') : null,
             ];
 
-            if (count($companies) >= $limit) {
-                break;
-            }
+            if (count($results) >= $limit) break;
         }
 
-        return $companies;
+        return $results;
     }
 
-    protected static function getTagFilter(string $settore): string
+    protected function resolveOsmFilter(string $settore, string $rawPrompt): string
     {
-        $settoreLower = strtolower($settore);
-        $tagFilter = 'shop~"."';
+        $text = mb_strtolower(trim($rawPrompt . ' ' . $settore));
 
-        if (str_contains($settoreLower, 'ristor') || str_contains($settoreLower, 'bar') || str_contains($settoreLower, 'pizz') || str_contains($settoreLower, 'caff') || str_contains($settoreLower, 'pub') || str_contains($settoreLower, 'cib') || str_contains($settoreLower, 'gastronom')) {
-            $tagFilter = 'amenity~"restaurant|cafe|bar|pub|fast_food|pizzeria"';
-        } elseif (str_contains($settoreLower, 'estetic') || str_contains($settoreLower, 'parrucchier') || str_contains($settoreLower, 'beauty') || str_contains($settoreLower, 'capell')) {
-            $tagFilter = 'shop~"hairdresser|beauty"';
-        } elseif (str_contains($settoreLower, 'hotel') || str_contains($settoreLower, 'albergo') || str_contains($settoreLower, 'b&b') || str_contains($settoreLower, 'turism') || str_contains($settoreLower, 'alloggi') || str_contains($settoreLower, 'agriturism')) {
-            $tagFilter = 'tourism~"hotel|guest_house|hostel|apartment|agritourism"';
-        } elseif (str_contains($settoreLower, 'officin') || str_contains($settoreLower, 'meccanic') || str_contains($settoreLower, 'auto') || str_contains($settoreLower, 'riparazion')) {
-            $tagFilter = 'shop~"car_repair"';
+        if (preg_match('/\b(pizzeri[ae]?|pizza)\b/u', $text)) {
+            return '["amenity"~"restaurant|fast_food"]["cuisine"~"pizza",i]';
         }
-
-        return $tagFilter;
-    }
-
-    protected static function executeOverpassQuery(string $query): array
-    {
-        foreach (self::$endpoints as $endpoint) {
-            try {
-                $response = Http::timeout(20)
-                    ->withUserAgent('KestrelOverpassScout/1.0')
-                    ->asForm()
-                    ->post($endpoint, [
-                        'data' => $query,
-                    ]);
-
-                if ($response->successful()) {
-                    $data = $response->json();
-                    $elements = $data['elements'] ?? [];
-                    if (!empty($elements)) {
-                        return $elements;
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::warning('KESTREL Overpass endpoint failed', ['endpoint' => $endpoint, 'error' => $e->getMessage()]);
-            }
+        if (preg_match('/\b(kebab|panin[io]?|hamburger|piadineri[ae]?)\b/u', $text)) {
+            return '["amenity"="fast_food"]';
         }
-
-        return [];
+        if (preg_match('/\b(bar|caff[eè]|caffetteri[ae]?|pub|birreri[ae]?|pasticceri[ae]?|gelateri[ae]?)\b/u', $text)) {
+            return '["amenity"~"cafe|bar|pub"]';
+        }
+        if (preg_match('/\b(ristorant[ei]?|trattori[ae]?|osteri[ae]?|ristorazione)\b/u', $text)) {
+            return '["amenity"~"restaurant|fast_food|pub"]';
+        }
+        if (preg_match('/\b(parrucchier[ei]?|barbier[ei]?|acconciator[ei]?)\b/u', $text)) {
+            return '["shop"="hairdresser"]';
+        }
+        if (preg_match('/\b(estetic[ao]?|estetist[ae]?|bellezza|centro estetico)\b/u', $text)) {
+            return '["shop"~"beauty|cosmetics"]';
+        }
+        if (preg_match('/\b(officin[ae]?|meccanic[oi]?|carrozzieri[ae]?|gommist[ai]?|autofficin[ae]?)\b/u', $text)) {
+            return '["shop"~"car_repair|tyres"]';
+        }
+        if (preg_match('/\b(hotel|alberg[oi]?|agriturism[oi]?|b&b|allogg[io]?)\b/u', $text)) {
+            return '["tourism"~"hotel|guest_house|agritourism|bed_and_breakfast|motel"]';
+        }
+        return '["shop"~"."]';
     }
-
-    protected static function geocodeZona(string $zona): ?array
+    protected function geocodeZone(string $zona): ?array
     {
         try {
-            $resp = Http::timeout(10)
-                ->withUserAgent('KestrelB2BScout/1.0')
-                ->get('https://nominatim.openstreetmap.org/search', [
-                    'q' => $zona . ', Italia',
+            $resp = Http::timeout(8)
+                ->withUserAgent('KestrelLeadEngine/2.0 (contact@kestrel.local)')
+                ->get('https://' . 'nominatim.openstreetmap.org' . '/search', [
                     'format' => 'json',
+                    'q' => trim($zona) . ', Italia',
                     'limit' => 1,
                 ]);
-
-            if ($resp->successful() && !empty($resp->json())) {
-                $data = $resp->json()[0];
-                if (isset($data['lat'], $data['lon'])) {
-                    return [
-                        'lat' => (float) $data['lat'],
-                        'lng' => (float) $data['lon'],
-                    ];
-                }
+            if ($resp->successful() && !empty($resp->json()[0])) {
+                return [
+                    'lat' => (float)$resp->json()[0]['lat'],
+                    'lng' => (float)$resp->json()[0]['lon'],
+                ];
             }
         } catch (\Throwable $e) {
-            Log::error('KESTREL OverpassDiscoveryService geocodeZona error', ['zona' => $zona, 'error' => $e->getMessage()]);
+            Log::warning('KESTREL Overpass geocode error', ['error' => $e->getMessage()]);
         }
-
         return null;
+    }
+
+    protected function queryMirrors(string $ql): array
+    {
+        foreach ($this->mirrors as $endpoint) {
+            try {
+                $resp = Http::timeout(18)
+                    ->asForm()
+                    ->withUserAgent('KestrelLeadEngine/2.0')
+                    ->post($endpoint, ['data' => $ql]);
+
+                if ($resp->successful() && is_array($resp->json('elements'))) {
+                    return $resp->json('elements');
+                }
+            } catch (\Throwable $e) {
+                Log::warning('KESTREL Overpass mirror failed', ['mirror' => $endpoint, 'error' => $e->getMessage()]);
+            }
+        }
+        return [];
     }
 }

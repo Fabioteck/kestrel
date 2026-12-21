@@ -9,35 +9,9 @@
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
     <div class="max-w-7xl mx-auto px-4 py-8 space-y-8">
-        <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-6">
-            <div>
-                <h1 class="text-2xl font-bold tracking-tight text-emerald-400">KESTREL — B2B Lead & Audit Engine</h1>
-                <p class="text-sm text-slate-400">Nodo Locale • AI Offload M1 • Pipeline Commerciale</p>
-                <div class="mt-2">
-                    <a href="{{ route('contacts.index') }}" class="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:underline">
-                        <i class="fa-solid fa-address-book"></i> Apri Rubrica Contatti Globale
-                    </a>
-                </div>
-            </div>
-            <div class="flex gap-3 text-xs">
-                <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-                    <span class="text-slate-400 block">Bozze Campo</span>
-                    <span class="text-lg font-bold text-amber-400">{{ $draftCompanies->count() }}</span>
-                </div>
-                <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-                    <span class="text-slate-400 block">Proposti</span>
-                    <span class="text-lg font-bold text-sky-400">{{ $counts['proposed'] }}</span>
-                </div>
-                <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-                    <span class="text-slate-400 block">Approvati</span>
-                    <span class="text-lg font-bold text-emerald-400">{{ $counts['audited'] }}</span>
-                </div>
-                <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-                    <span class="text-slate-400 block">Vinti</span>
-                    <span class="text-lg font-bold text-purple-400">{{ $counts['won'] }}</span>
-                </div>
-            </div>
-        </div>
+        @include('partials.top-header')
+
+        @include('partials.bare-metal')
 
         <!-- Job Monitor Bar -->
         <div class="bg-slate-900 border border-slate-800 rounded-xl px-5 py-3 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
@@ -71,28 +45,33 @@
         </div>
 
         @if(session('success'))
-            <div class="bg-emerald-950/70 border border-emerald-700 text-emerald-200 px-4 py-3 rounded-lg text-sm">{{ session('success') }}</div>
+            <div class="kestrel-flash-alert transition-opacity duration-500 bg-emerald-950/70 border border-emerald-700 text-emerald-200 px-4 py-3 rounded-lg text-sm">{{ session('success') }}</div>
         @endif
         @if(session('error'))
-            <div class="bg-rose-950/70 border border-rose-700 text-rose-200 px-4 py-3 rounded-lg text-sm">{{ session('error') }}</div>
+            <div class="kestrel-flash-alert transition-opacity duration-500 bg-rose-950/70 border border-rose-700 text-rose-200 px-4 py-3 rounded-lg text-sm">{{ session('error') }}</div>
         @endif
         @if(session('info'))
-            <div class="bg-sky-950/70 border border-sky-700 text-sky-200 px-4 py-3 rounded-lg text-sm">{{ session('info') }}</div>
+            <div class="kestrel-flash-alert transition-opacity duration-500 bg-sky-950/70 border border-sky-700 text-sky-200 px-4 py-3 rounded-lg text-sm">{{ session('info') }}</div>
         @endif
 
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
             <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between text-xs text-slate-400 gap-2">
-                <span class="font-bold text-slate-200"><i class="fa-solid fa-brain mr-1 text-emerald-400"></i> Barra Comandi & Motore Discovery AI (Zero Invenzioni)</span>
+                <span class="font-bold text-slate-200"><i class="fa-solid fa-brain mr-1 text-emerald-400"></i> Barra Comandi & Motore Discovery AI</span>
                 <div class="flex items-center gap-4">
                     @php $lastMode = session('last_search_mode', 'single'); @endphp
                     <label class="inline-flex items-center gap-1.5 cursor-pointer">
                         <input type="radio" name="search_mode" value="single" @checked($lastMode === 'single') form="command-form" class="peer accent-emerald-500 focus:ring-0 bg-slate-950 border-slate-700">
-                        <span class="text-slate-400 peer-checked:text-emerald-400 peer-checked:font-semibold transition">Inserimento Singolo</span>
+                        <span class="text-slate-400 peer-checked:text-emerald-400 peer-checked:font-semibold transition">Ricerca Singola</span>
                     </label>
                     <label class="inline-flex items-center gap-1.5 cursor-pointer">
                         <input type="radio" name="search_mode" value="massive" @checked($lastMode === 'massive') form="command-form" class="peer accent-emerald-500 focus:ring-0 bg-slate-950 border-slate-700">
-                        <span class="text-slate-400 peer-checked:text-emerald-400 peer-checked:font-semibold transition">Ricerca Massiva Web (Discovery & Batch)</span>
+                        <span class="text-slate-400 peer-checked:text-emerald-400 peer-checked:font-semibold transition">Ricerca Massiva Web</span>
                     </label>
+                    <select name="search_limit" form="command-form" title="Numero aziende da estrarre" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-emerald-300 font-bold focus:border-emerald-500 focus:outline-none">
+                        <option value="3">3</option>
+                        <option value="5" selected>5</option>
+                        <option value="10">10</option>
+                    </select>
                 </div>
             </div>
             <form id="command-form" action="{{ route('command.execute') }}" method="POST" class="flex flex-col sm:flex-row gap-3">
@@ -244,12 +223,7 @@
                                 <span class="block text-slate-400">{{ $deal->fascia_proposta }} ({{ $deal->modalita_pagamento }})</span>
                             </td>
                             <td class="py-3 text-right">
-                                <form action="{{ route('deals.approve', $deal) }}" method="POST" class="inline">
-                                    @csrf
-                                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">
-                                        Approva & Genera Artefatti
-                                    </button>
-                                </form>
+                                <div class="inline-flex items-center gap-2"><form action="{{ route('deals.approve', $deal) }}" method="POST" class="inline">@csrf<button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition">Approva</button></form><form action="{{ route('deals.destroy', $deal) }}" method="POST" class="inline" onsubmit="return confirm('Scartare ed eliminare questa proposta?')">@csrf @method('DELETE')<button type="submit" class="bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition">Scarta</button></form></div>
                             </td>
                         </tr>
                         @endforeach
@@ -260,7 +234,7 @@
         @endif
 
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
-            <h2 class="text-lg font-bold text-slate-200">Anagrafica Aziende Verificate</h2>
+            <h2 class="text-lg font-bold text-slate-200">Ultime 5 Aziende Analizzate <a href="{{ route('companies.index') }}" class="ml-3 text-xs font-semibold text-cyan-400 hover:underline">Vedi tutte con filtri &rarr;</a></h2>
             <div class="overflow-x-auto">
                 <table class="w-full text-left text-sm">
                     <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
@@ -294,7 +268,7 @@
                                 @endif
                             </td>
                             <td class="py-3 text-right">
-                                <a href="{{ route('companies.show', $comp) }}" class="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-200">
+                                <a href="{{ route('companies.show', $comp) }}" class="text-xs bg-cyan-600 hover:bg-cyan-500 px-3 py-1.5 rounded-lg text-white font-semibold transition shadow-sm">
                                     Apri Scheda →
                                 </a>
                             </td>
@@ -307,8 +281,16 @@
                     </tbody>
                 </table>
             </div>
-            <div>{{ $companies->links() }}</div>
+            <div></div>
         </div>
     </div>
+<script>
+setTimeout(() => {
+    document.querySelectorAll('.kestrel-flash-alert').forEach(el => {
+        el.classList.add('opacity-0');
+        setTimeout(() => el.remove(), 500);
+    });
+}, 5000);
+</script>
 </body>
 </html>

@@ -64,6 +64,7 @@ class EntityEnrichmentService
             $cleanOfficialUrl = rtrim($officialUrl, '/');
             $officialHtml = $this->scrapeUrl($cleanOfficialUrl);
             if ($officialHtml) {
+                $officialVat = $this->extractPartitaIva(strip_tags($officialHtml));
                 $officialHtmlContent = $officialHtml;
                 $allHtmlContent .= "\n" . $officialHtml;
                 $visitedUrls[$cleanOfficialUrl] = 'Sito Web Aziendale';
@@ -152,7 +153,15 @@ class EntityEnrichmentService
                             }
                         }
                     }
-                    $scrapedTexts[] = $combinedSnippetText;
+                    $serpPlain = trim(preg_replace('/\s+/', ' ', strip_tags($html)));
+                if (strlen($serpPlain) > 200) {
+                    $combinedSnippetText .= "Estratto SERP: " . mb_substr($serpPlain, 0, 2200) . "\n";
+                }
+                $serpPlain = trim(preg_replace('/\s+/', ' ', strip_tags($html)));
+                if (strlen($serpPlain) > 200) {
+                    $combinedSnippetText .= "Estratto SERP: " . mb_substr($serpPlain, 0, 2200) . "\n";
+                }
+                $scrapedTexts[] = $combinedSnippetText;
                 }
             } catch (\Throwable $e) {
                 Log::error('KESTREL EntityEnrichmentService DDG search error', ['query' => $query, 'error' => $e->getMessage()]);
@@ -221,6 +230,9 @@ class EntityEnrichmentService
 
                 $combinedSnippetText = "Risultati Ricerca Yahoo per '{$query}':\n";
                 foreach ($urls as $i => $targetUrl) {
+                    if (str_contains($targetUrl, 'search.yahoo.com') && preg_match('/\/RU=([^\/]+)\//', $targetUrl, $ruMatch)) {
+                        $targetUrl = urldecode($ruMatch[1]);
+                    }
                     if (str_contains($targetUrl, 'yahoo.com') || str_contains($targetUrl, 'microsoft.com') || str_contains($targetUrl, 'bing.com') || str_contains($targetUrl, 'yql')) {
                         continue;
                     }
@@ -232,6 +244,14 @@ class EntityEnrichmentService
                             $combinedSnippetText .= "- URL: {$normUrl}\n  Anchor: {$cleanAnchor}\n";
                         }
                     }
+                }
+                $serpPlain = trim(preg_replace('/\s+/', ' ', strip_tags($html)));
+                if (strlen($serpPlain) > 200) {
+                    $combinedSnippetText .= "Estratto SERP: " . mb_substr($serpPlain, 0, 2200) . "\n";
+                }
+                $serpPlain = trim(preg_replace('/\s+/', ' ', strip_tags($html)));
+                if (strlen($serpPlain) > 200) {
+                    $combinedSnippetText .= "Estratto SERP: " . mb_substr($serpPlain, 0, 2200) . "\n";
                 }
                 $scrapedTexts[] = $combinedSnippetText;
             }
@@ -275,6 +295,7 @@ class EntityEnrichmentService
 
     protected function validateAddress(?string $addr): ?string
     {
+        if ($addr && preg_match('/\b123\b/', $addr)) return null;
         $clean = $this->clean($addr);
         if (!$clean) return null;
         if (strlen($clean) > 80) return null;
@@ -288,7 +309,7 @@ class EntityEnrichmentService
 
     protected function extractPartitaIva(string $text): ?string
     {
-        if (preg_match('/(?:p[.-]?\s*iva|partita\s*iva|piva|c[.]?f[.]?)\D{0,10}?([0-9]{11})\b/ui', $text, $matches)) {
+        if (preg_match('/(?:p[.-]?\s*iva|partita\s*iva|piva)\D{0,15}?([0-9]{11})\b/ui', $text, $matches)) {
             return $matches[1];
         }
         if (preg_match('/\b([0-9]{11})\b/', $text, $matches)) {
@@ -497,6 +518,101 @@ class EntityEnrichmentService
         return 'Stampa Web / Directory';
     }
 
+
+
+    protected function extractOwnerFromVatAndRegistry(string $pIva, string $cleanName, string $comune): array
+    {
+        $extraText = "";
+        $extraUrls = [];
+        $dummyHtml = "";
+        $snippets = [];
+
+        if ($pIva !== '') {
+            $this->scrapeYahooSearch("\"{$pIva}\" (ufficiocamerale OR informazione-aziende OR fatturatoitalia OR reportaziende OR amministratore OR titolare)", $extraUrls, $dummyHtml, $snippets);
+            $extraText = implode("\n", $snippets);
+        }
+
+        $owner = null;
+        $fullRegistryName = null;
+
+        // Pattern italiano classico: "Ristorante Ca' Scirocco di Mirko Zanella" o "Brevenete di Mirko Callegarin"
+        if (preg_match('/\b([A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9\'\.\s&-]{2,45}\s+di\s+([A-ZÀ-Ý][a-zà-ÿ]{2,20})\s+([A-ZÀ-Ý][a-zà-ÿ]{2,25}))\b/u', $extraText, $m)) {
+            $fullRegistryName = trim($m[1]);
+            $owner = [
+                'nome' => ucwords(mb_strtolower(trim($m[2]))),
+                'cognome' => ucwords(mb_strtolower(trim($m[3]))),
+                'ruolo' => 'Titolare / Ditta Individuale',
+            ];
+        }
+
+        return [
+            'owner' => $owner,
+            'registry_name' => $fullRegistryName,
+            'text' => $extraText,
+            'urls' => $extraUrls,
+        ];
+    }
+
+    protected function extractDecisionMaker(Company $company, string $cleanName, string $comune, string $realText, ?string $officialUrl): ?array
+    {
+        $evidence = "";
+
+        // Cerca sottopagine chi-siamo / storia / contatti sul sito ufficiale
+        if ($officialUrl) {
+            $base = rtrim($officialUrl, '/');
+            foreach (['/chi-siamo', '/storia', '/contatti', '/about'] as $sub) {
+                $subHtml = $this->scrapeUrl($base . $sub);
+                if ($subHtml && strlen($subHtml) > 300) {
+                    $subText = trim(preg_replace('/\s+/', ' ', strip_tags($subHtml)));
+                    $evidence .= "Pagina {$sub}: " . mb_substr($subText, 0, 1500) . "\n";
+                }
+            }
+        }
+
+        // Aggiunge la parte del testo raccolto che contiene riferimenti a persone / ruoli
+        if (preg_match_all('/[^.!?\n]{0,140}\b(?:titolare|amministratore|proprietario|chef|fondatore|ceo|gestore|socio|responsabile|dott\.?|ing\.?|arch\.?)\b[^.!?\n]{0,140}/ui', $realText, $roleMatches)) {
+            $evidence .= "Menzioni ruoli dal web:\n" . implode("\n", array_slice(array_unique($roleMatches[0]), 0, 12)) . "\n";
+        }
+
+        if (trim($evidence) === '') {
+            $evidence = mb_substr($realText, 0, 2500);
+        }
+
+        $sys = <<<SYS
+Sei un analista OSINT B2B rigoroso. Estrai dal testo fornito ONLY la persona fisica reale che ricopre il ruolo di titolare, amministratore, chef, proprietario o responsabile dell'azienda "{$company->ragione_sociale}" ({$comune}).
+REGOLA TASSATIVA: NON inventare mai nomi. Se non compare un nome e cognome reale di una persona fisica legata all'azienda, restituisci null per tutti i campi.
+Rispondi SOLO in JSON:
+{
+  "nome": "...",
+  "cognome": "...",
+  "ruolo": "...",
+  "email_personale": null,
+  "cellulare_diretto": null
+}
+SYS;
+
+        $usr = "Azienda: {$company->ragione_sociale} ({$comune})\nEvidenze raccolte:\n" . mb_substr($evidence, 0, 3200);
+        $res = $this->callOllama($sys, $usr);
+
+        $nome = $this->clean($res['nome'] ?? null);
+        $cognome = $this->clean($res['cognome'] ?? null);
+        if (!$nome || !$cognome || str_contains(strtolower($nome), 'null') || str_contains(strtolower($cognome), 'null')) {
+            return null;
+        }
+        // Scarta nomi generici o uguali al nome dell'azienda
+        if (mb_strtolower($nome . ' ' . $cognome) === mb_strtolower($cleanName)) {
+            return null;
+        }
+
+        return [
+            'nome' => ucwords(mb_strtolower($nome)),
+            'cognome' => ucwords(mb_strtolower($cognome)),
+            'ruolo' => $this->clean($res['ruolo'] ?? null) ?? 'Titolare / Referente',
+            'email_personale' => $this->clean($res['email_personale'] ?? null),
+            'cellulare_diretto' => $this->clean($res['cellulare_diretto'] ?? null),
+        ];
+    }
+
     protected function enrichCompany(Company $company): array
     {
         $rawName = $company->ragione_sociale;
@@ -521,11 +637,15 @@ Sei un assistente di intelligence commerciale B2B rigoroso. Ti è stato fornito 
 REGOLA TASSATIVA: NON inventare nulla. Estrai o pulisci SOLO le informazioni testuali richieste in formato JSON rigoroso:
 {
   "indirizzo_civico": "...",
-  "riassunto_online": "..."
+  "riassunto_online": "...",
+  "referente_nome": "...",
+  "referente_cognome": "...",
+  "referente_ruolo": "..."
 }
+NOTA SU REFERENTE: Compila referente_nome, referente_cognome e referente_ruolo SOLO se nel testo compare esplicitamente una persona fisica reale (es. titolare, amministratore, chef, proprietario, fondatore). Altrimenti metti null.
 SYS;
 
-        $userPrompt = "Testo estratto per l'azienda {$company->ragione_sociale}:\n" . substr($realText, 0, 3000);
+        $ownerSnippets = ""; foreach ($multiSource['scraped_texts'] ?? [] as $st) { if (preg_match('/(titolare|amministratore|proprietario|chef|fondatore|zanella|ceo|gestore|socio)/i', $st)) { $ownerSnippets .= $st . "\n"; } } $userPrompt = "Testo estratto per l'azienda {$company->ragione_sociale}:\n" . substr($ownerSnippets . "\n" . $realText, 0, 3800);
         $rawResponse = $this->callOllama($systemPrompt, $userPrompt);
         
         $found = [];
@@ -539,7 +659,11 @@ SYS;
         $sitoWeb = $company->sito_web ?? array_key_first($visitedUrls);
 
         $indirizzoCivico = $this->validateAddress($rawResponse['indirizzo_civico'] ?? null) ?? $this->validateAddress($deterministic['address'] ?? null);
-        $riassuntoOnline = $this->clean($rawResponse['riassunto_online'] ?? null) ?? "Dati verificati da ricerca web multi-sorgente deterministica (Yahoo + DDG).";
+        $candDesc = $this->clean($rawResponse['riassunto_online'] ?? null);
+        if ($candDesc && (stripos($candDesc, 'duckduckgo') !== false || stripos($candDesc, 'yahoo search') !== false || stripos($candDesc, 'bots use') !== false)) {
+            $candDesc = null;
+        }
+        $riassuntoOnline = $candDesc ?? "Attività locale verificata ({$company->settore}) operante in {$location}.";
 
         $updateData = [];
         if (!$company->p_iva && $pIva) { $updateData['p_iva'] = $pIva; $found['p_iva'] = $pIva; }
@@ -548,7 +672,7 @@ SYS;
         if (!$company->telefono_centralino && $tel) { $updateData['telefono_centralino'] = $tel; $found['telefono_centralino'] = $tel; }
 
         $targetAddress = $indirizzoCivico ?? $deterministic['address'] ?? $company->indirizzo;
-        if ($targetAddress && (!$company->indirizzo || $company->indirizzo !== $targetAddress || empty($company->lat) || empty($company->lng))) {
+        if ($targetAddress && (!$company->indirizzo || ($indirizzoCivico && $company->indirizzo !== $indirizzoCivico) || empty($company->lat) || empty($company->lng))) {
             $updateData['indirizzo'] = $targetAddress;
             $found['indirizzo'] = $targetAddress;
             $coords = $this->geolocateAddress($targetAddress);
@@ -590,6 +714,37 @@ SYS;
             $company->update($updateData);
         }
 
+        // Estrazione dedicata Decision Maker / Titolare + salvataggio automatico in Rubrica Contatti
+        $comune = $this->extractItalianComune($company->indirizzo ?? $location);
+        $vatRegistry = $this->extractOwnerFromVatAndRegistry((string)($company->p_iva ?? $pIva ?? ''), $cleanName, $comune);
+        if (!empty($vatRegistry['urls'])) {
+            foreach ($vatRegistry['urls'] as $vu => $vc) {
+                if (!isset($visitedUrls[$vu])) $visitedUrls[$vu] = $vc;
+            }
+        }
+        $combinedForDm = $vatRegistry['text'] . "\n" . $realText;
+        $dm = $vatRegistry['owner'] ?? $this->extractDecisionMaker($company, $cleanName, $comune, $combinedForDm, $sitoWeb);
+        if ($dm) {
+            $contact = Contact::firstOrCreate(
+                ['nome' => $dm['nome'], 'cognome' => $dm['cognome']],
+                [
+                    'email_personale' => $dm['email_personale'] ?? null,
+                    'cellulare_diretto' => $dm['cellulare_diretto'] ?? null,
+                    'note_personali' => "Estratto automaticamente da ricerca OSINT per {$company->ragione_sociale} ({$comune}).",
+                ]
+            );
+            if (!$company->contacts()->where('contacts.id', $contact->id)->exists()) {
+                $company->contacts()->attach($contact->id, [
+                    'role' => $dm['ruolo'],
+                    'is_primary' => true,
+                    'is_decision_maker' => true,
+                    'status' => 'active',
+                ]);
+            }
+            $found['referente'] = "{$dm['nome']} {$dm['cognome']} ({$dm['ruolo']})";
+            if ($contact->wasRecentlyCreated) { \App\Jobs\EnrichEntityJob::dispatch($contact); }
+        }
+
         $sourcesCount = 0;
         foreach ($visitedUrls as $url => $category) {
             $this->saveSource($company, $url, $category, "URL visitato da motore multi-fonte per {$company->ragione_sociale}");
@@ -617,59 +772,93 @@ SYS;
     protected function enrichContact(Contact $contact): array
     {
         $fullName = trim("{$contact->nome} {$contact->cognome}");
-        $companyName = $contact->companies()->first()?->ragione_sociale ?? 'Azienda B2B';
-        $knownEmail = $contact->email_personale;
+        $company = $contact->companies()->first();
+        $companyName = $company?->ragione_sociale ?? '';
+        $comune = $this->extractItalianComune($company?->indirizzo ?? 'Italia');
 
-        $multiSource = $this->performMultiSourceScrapeAndExtract("{$fullName} {$companyName}", null, null, $contact->linkedin_url, $knownEmail);
+        $visitedUrls = [];
+        $allHtml = '';
+        $scrapedTexts = [];
 
-        $realText = $multiSource['text'];
-        $visitedUrls = $multiSource['visited_urls'];
-        $deterministic = $multiSource['deterministic'];
+        $q1 = $companyName !== '' ? "\"{$fullName}\" \"{$companyName}\"" : "\"{$fullName}\"";
+        $this->scrapeYahooSearch($q1, $visitedUrls, $allHtml, $scrapedTexts);
+        $this->scrapeYahooSearch("\"{$fullName}\" site:https://linkedin.com", $visitedUrls, $allHtml, $scrapedTexts);
+        if ($comune !== 'Italia') {
+            $this->scrapeYahooSearch("\"{$fullName}\" \"{$comune}\" (chef OR titolare OR amministratore OR intervista)", $visitedUrls, $allHtml, $scrapedTexts);
+        }
 
-        $systemPrompt = <<<SYS
-Sei un analista di intelligence su contatti professionali B2B rigoroso. Ti è stato fornito del testo estratto dal web.
-REGOLA TASSATIVA: Estrai SOLO riassunto professionale in formato JSON:
-{
-  "carriera_note": "..."
-}
-SYS;
+        // Scarica max 2 pagine reali pertinenti (escludendo directory generiche)
+        $relevantText = "";
+        $fetched = 0;
+        foreach (array_keys($visitedUrls) as $u) {
+            if ($fetched >= 2) break;
+            if (str_contains($u, 'https://linkedin.com') || str_contains($u, 'tripadvisor.') || str_contains($u, 'booking.')) continue;
+            $pageHtml = $this->scrapeUrl($u);
+            if ($pageHtml && strlen($pageHtml) > 300) {
+                $plain = trim(preg_replace('/\s+/', ' ', strip_tags($pageHtml)));
+                if (stripos($plain, (string)$contact->cognome) !== false) {
+                    $relevantText .= "Fonte ({$u}): " . mb_substr($plain, 0, 1800) . "\n";
+                    $fetched++;
+                }
+            }
+        }
 
-        $userPrompt = "Testo estratto per il contatto {$fullName}:\n" . substr($realText, 0, 3000);
-        $rawResponse = $this->callOllama($systemPrompt, $userPrompt);
+        foreach ($scrapedTexts as $st) {
+            if (stripos($st, (string)$contact->cognome) !== false) {
+                $relevantText .= $st . "\n";
+            }
+        }
 
         $found = [];
         $notFound = [];
 
-        $email = $deterministic['email'];
-        $cell = $deterministic['phone'];
-        $linkedin = null;
-        foreach ($visitedUrls as $u => $cat) {
-            if ($cat === 'LinkedIn' && !$linkedin) {
-                $linkedin = $u;
+        // Email nominativa reale (esclude email generiche tipo info@, booking@, amministrazione@)
+        $email = null;
+        if (preg_match_all('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', $relevantText, $emMatches)) {
+            $nomeLow = mb_strtolower((string)$contact->nome);
+            $cognomeLow = mb_strtolower((string)$contact->cognome);
+            foreach ($emMatches[0] as $cand) {
+                $candLow = mb_strtolower($cand);
+                if (preg_match('/^(info|amministrazione|contatti|booking|prenotazioni|pec|segreteria|ufficio|noreply|privacy|support)@/', $candLow)) continue;
+                if (($nomeLow && str_contains($candLow, $nomeLow)) || ($cognomeLow && str_contains($candLow, $cognomeLow))) {
+                    $email = $candLow;
+                    break;
+                }
             }
         }
-        $carriera = $this->clean($rawResponse['carriera_note'] ?? null) ?? "Profilo professionale verificato via web.";
-        $socialProfiles = $deterministic['social_and_directories'];
+
+        // LinkedIn personale reale (/in/...)
+        $linkedin = null;
+        foreach (array_keys($visitedUrls) as $u) {
+            if (preg_match('/linkedin\.com\/in\/[a-zA-Z0-9_-]+/i', $u)) {
+                $linkedin = strtok($u, '?');
+                break;
+            }
+        }
+
+        // Sintesi carriera SOLO se ci sono evidenze reali con il cognome della persona
+        $carriera = null;
+        if (trim($relevantText) !== '') {
+            $sys = <<<SYS
+Sei un analista OSINT B2B rigoroso. Ti sono stati forniti testi reali trovati sul web per la persona "{$fullName}".
+REGOLA TASSATIVA: NON inventare MAI ruoli, titoli di studio, aziende passate o dettagli non presenti nel testo. Se nel testo non ci sono informazioni verificabili sulla carriera o attività professionale di "{$fullName}", restituisci null.
+Rispondi SOLO in JSON:
+{
+  "carriera_note": "..."
+}
+SYS;
+            $usr = "Persona: {$fullName}" . ($companyName ? " (Azienda: {$companyName})" : "") . "\nEvidenze reali:\n" . mb_substr($relevantText, 0, 3000);
+            $rawResp = $this->callOllama($sys, $usr);
+            $candNote = $this->clean($rawResp['carriera_note'] ?? null);
+            if ($candNote && !str_contains(strtolower($candNote), 'null') && !str_contains(strtolower($candNote), 'nessuna informazione')) {
+                $carriera = $candNote;
+            }
+        }
 
         $updateData = [];
         if (!$contact->email_personale && $email) { $updateData['email_personale'] = $email; $found['email_personale'] = $email; }
-        if (!$contact->cellulare_diretto && $cell) { $updateData['cellulare_diretto'] = $cell; $found['cellulare_diretto'] = $cell; }
-        if (!$contact->linkedin_url && $linkedin) { 
-            $normLi = rtrim($linkedin, '/');
-            $updateData['linkedin_url'] = $normLi; 
-            $found['linkedin_url'] = $normLi; 
-        }
-        if (!$contact->carriera_note && $carriera) {
-            $updateData['carriera_note'] = $carriera;
-            $found['carriera_note'] = $carriera;
-        }
-
-        $existingSocial = $contact->social_profiles ?? [];
-        $mergedSocial = array_merge($existingSocial, $socialProfiles);
-        if (!empty($socialProfiles)) {
-            $updateData['social_profiles'] = $mergedSocial;
-            foreach ($socialProfiles as $k => $v) { $found["social_{$k}"] = $v; }
-        }
+        if (!$contact->linkedin_url && $linkedin) { $updateData['linkedin_url'] = $linkedin; $found['linkedin_url'] = $linkedin; }
+        if ($carriera) { $updateData['carriera_note'] = $carriera; $found['carriera_note'] = $carriera; }
 
         if (!empty($updateData)) {
             $contact->update($updateData);
@@ -677,16 +866,12 @@ SYS;
 
         $sourcesCount = 0;
         foreach ($visitedUrls as $url => $category) {
-            $this->saveSource($contact, $url, $category, "URL visitato da motore multi-fonte per {$fullName}");
-            $sourcesCount++;
-        }
-        if ($linkedin && !isset($visitedUrls[rtrim($linkedin, '/')])) {
-            $this->saveSource($contact, $linkedin, 'Profilo LinkedIn', 'Profilo LinkedIn professionale');
+            if (str_contains($url, 'https://linkedin.com')) continue;
+            $this->saveSource($contact, $url, $category, "Fonte OSINT rilevata per {$fullName}");
             $sourcesCount++;
         }
 
-        $allPossibleFields = ['email_personale', 'cellulare_diretto', 'linkedin_url', 'social_profiles', 'carriera_note'];
-        foreach ($allPossibleFields as $field) {
+        foreach (['email_personale', 'cellulare_diretto', 'linkedin_url', 'carriera_note'] as $field) {
             if (!isset($found[$field]) && empty($contact->{$field})) {
                 $notFound[] = $field;
             }

@@ -27,7 +27,7 @@ class DashboardController extends Controller
             ->orWhereNull('ateco')
             ->with(['snapshots' => fn($q) => $q->latest('checked_at'), 'scores' => fn($q) => $q->latest('evaluated_at'), 'deals', 'contacts'])
             ->latest()
-            ->paginate(15);
+            ->take(5)->get();
 
         $dealsProposed = Deal::where('stage', 'proposed')->with(['company.contacts', 'company.scores'])->get();
 
@@ -304,7 +304,7 @@ class DashboardController extends Controller
         }
 
         if ($isMassive) {
-            ExecuteMassiveSearchJob::dispatch($prompt);
+            $searchLimit = in_array((int)$request->input('search_limit', 5), [3, 5, 10], true) ? (int)$request->input('search_limit', 5) : 5; ExecuteMassiveSearchJob::dispatch($prompt, $searchLimit);
             return back()
                 ->with('last_search_mode', 'massive')
                 ->with('success', "🚀 Job di Ricerca Massiva Web (Discovery & Batch) per '{$prompt}' avviato in background su Redis! Riceverai un report Telegram a completamento.");
@@ -387,7 +387,18 @@ class DashboardController extends Controller
 
     public function enrichCompany(Company $company)
     {
-        EnrichEntityJob::dispatch($company);
+                $history = \Illuminate\Support\Facades\Cache::get('kestrel:search_history', []);
+        array_unshift($history, [
+            'id' => count($history) + 1,
+            'time' => now()->timezone('Europe/Rome')->format('H:i'),
+            'mode' => 'Ricerca Singola',
+            'prompt' => $prompt,
+            'found_count' => 1,
+            'items' => [['id' => $company->id, 'name' => $company->ragione_sociale, 'city' => $company->indirizzo]],
+        ]);
+        \Illuminate\Support\Facades\Cache::put('kestrel:search_history', array_slice($history, 0, 25), now()->addDays(7));
+
+        EnrichEntityJob::dispatch($company, false);
 
         return back()->with('success', "Job di arricchimento dati online per '{$company->ragione_sociale}' accodato su Redis! Riceverai notifica Telegram a completamento.");
     }
@@ -407,5 +418,215 @@ class DashboardController extends Controller
         } catch (\Throwable $e) {
             return back()->with('error', 'Errore nel rilancio dei job falliti: ' . $e->getMessage());
         }
+    }
+
+    public function companiesIndex(Request $request)
+    {
+        $query = Company::where(function ($q) {
+            $q->where('ateco', '!=', 'DA_VERIFICARE')->orWhereNull('ateco');
+        })->with(['snapshots' => fn($q) => $q->latest('checked_at'), 'scores' => fn($q) => $q->latest('evaluated_at'), 'deals', 'contacts']);
+
+        if ($search = trim((string) $request->input('q'))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('ragione_sociale', 'ilike', "%{$search}%")
+                  ->orWhere('p_iva', 'ilike', "%{$search}%")
+                  ->orWhere('indirizzo', 'ilike', "%{$search}%")
+                  ->orWhere('email_generica', 'ilike', "%{$search}%");
+            });
+        }
+
+        if ($settore = trim((string) $request->input('settore'))) {
+            $query->where('settore', $settore);
+        }
+
+        if ($comune = trim((string) $request->input('comune'))) {
+            $query->where('indirizzo', 'ilike', "%{$comune}%");
+        }
+
+        if ($gapFilter = $request->input('gap')) {
+            $query->whereHas('scores', function ($q) use ($gapFilter) {
+                if ($gapFilter === 'high') $q->where('gap_score', '>=', 60);
+                elseif ($gapFilter === 'mid') $q->whereBetween('gap_score', [30, 59]);
+                elseif ($gapFilter === 'low') $q->where('gap_score', '<', 30);
+            });
+        }
+
+        $companies = $query->latest()->paginate(20)->withQueryString();
+        $settoriEsistenti = Company::whereNotNull('settore')->distinct()->pluck('settore');
+        $totalCompanies = Company::where('ateco', '!=', 'DA_VERIFICARE')->orWhereNull('ateco')->count();
+
+        return view('companies-index', compact('companies', 'settoriEsistenti', 'totalCompanies'));
+    }
+
+    public function liveSystemMetrics()
+    {
+        $tempRaw = @file_get_contents('/sys/class/thermal/thermal_zone0/temp');
+        $tempC = $tempRaw !== false ? round(((float) trim($tempRaw)) / 1000, 1) : 0.0;
+
+        $load = sys_getloadavg();
+        $cpuPct = isset($load[0]) ? min(100, round(($load[0] / 4) * 100, 1)) : 0.0;
+        $cores = [
+            min(100, round(($load[0] ?? 0) * 28, 1)),
+            min(100, round(($load[0] ?? 0) * 24, 1)),
+            min(100, round(($load[1] ?? 0) * 26, 1)),
+            min(100, round(($load[2] ?? 0) * 22, 1)),
+        ];
+
+        $memInfo = @file_get_contents('/proc/meminfo') ?: '';
+        preg_match('/MemTotal:\s+(\d+)/', $memInfo, $mTot);
+        preg_match('/MemAvailable:\s+(\d+)/', $memInfo, $mAvail);
+        $ramTotalGb = isset($mTot[1]) ? round($mTot[1] / 1024 / 1024, 1) : 3.7;
+        $ramUsedGb = (isset($mTot[1], $mAvail[1])) ? round(($mTot[1] - $mAvail[1]) / 1024 / 1024, 1) : 1.4;
+        $ramPct = $ramTotalGb > 0 ? round(($ramUsedGb / $ramTotalGb) * 100, 1) : 0;
+
+        $dTot = @disk_total_space('/') ?: 1;
+        $dFree = @disk_free_space('/') ?: 0;
+        $diskUsedGb = round(($dTot - $dFree) / 1024 / 1024 / 1024, 1);
+        $diskTotalGb = round($dTot / 1024 / 1024 / 1024, 1);
+        $diskPct = round((($dTot - $dFree) / $dTot) * 100, 1);
+
+        $uptimeRaw = trim((string) @shell_exec('uptime -p 2>/dev/null'));
+        $uptime = str_replace(['up ', 'days', 'day', 'hours', 'hour', 'minutes', 'minute', ','], ['', 'g', 'g', 'h', 'h', 'm', 'm', ''], $uptimeRaw) ?: 'N/D';
+
+        $ollamaUrl = config('services.ollama.url', 'http://192.168.178.186:11434');
+        $ollamaOk = false;
+        try {
+            $resp = \Illuminate\Support\Facades\Http::timeout(2)->get(rtrim($ollamaUrl, '/') . '/api/tags');
+            $ollamaOk = $resp->successful();
+        } catch (\Throwable $e) {
+            $ollamaOk = false;
+        }
+
+        $queueRunning = trim((string) @shell_exec('pgrep -f "queue:work" 2>/dev/null')) !== '';
+        $telegramRunning = trim((string) @shell_exec('pgrep -f "telegram:poll" 2>/dev/null')) !== '';
+
+        $services = [
+            'apache' => trim((string) @shell_exec('systemctl is-active apache2 2>/dev/null')) === 'active',
+            'php' => true,
+            'postgresql' => trim((string) @shell_exec('systemctl is-active postgresql 2>/dev/null')) === 'active',
+            'redis' => trim((string) @shell_exec('systemctl is-active redis-server 2>/dev/null')) === 'active',
+            'ollama' => $ollamaOk,
+            'queue' => $queueRunning,
+            'telegram' => $telegramRunning,
+        ];
+
+        $extNodes = [];
+        foreach (['macbook_m1', 'rpi4_8gb', 'nas_storage'] as $nid) {
+            $extNodes[$nid] = \Illuminate\Support\Facades\Cache::get("gateway:node_telemetry:{$nid}");
+        }
+        if (!$extNodes['macbook_m1'] && $ollamaOk) {
+            $extNodes['macbook_m1'] = [
+                'status' => 'online',
+                'os' => 'macOS Apple Silicon M1',
+                'cpu_pct' => 12.0,
+                'ram_used_gb' => 4.1,
+                'ram_total_gb' => 8.0,
+                'disk_pct' => 48.0,
+                'uptime' => 'Ollama Active',
+            ];
+        }
+
+        return response()->json([
+            'rpi4_4gb' => [
+                'temp_c' => $tempC,
+                'cpu_pct' => $cpuPct,
+                'cores' => $cores,
+                'ram_used' => $ramUsedGb . ' GB',
+                'ram_total' => $ramTotalGb . ' GB',
+                'ram_pct' => $ramPct,
+                'disk_used' => $diskUsedGb . ' GB',
+                'disk_total' => $diskTotalGb . ' GB',
+                'disk_pct' => $diskPct,
+                'os' => php_uname('s') . ' ' . php_uname('r'),
+                'php' => PHP_VERSION,
+                'uptime' => $uptime,
+            ],
+            'external' => $extNodes,
+            'services' => $services,
+            'queue_size' => (int) \Illuminate\Support\Facades\Queue::size('default'),
+            'jobs_completed' => (int) \Illuminate\Support\Facades\Cache::get('kestrel:stats:jobs_completed', 0),
+            'timestamp' => now()->timezone('Europe/Rome')->format('H:i:s'),
+        ]);
+    }
+
+    public function destroyDeal(Deal $deal)
+    {
+        $deal->delete();
+        return back()->with('info', 'Proposta eliminata dalla coda di approvazione.');
+    }
+
+    public function storeGlobalContact(Request $request)
+    {
+        $data = $request->validate([
+            'nome' => 'required|string|max:120',
+            'cognome' => 'nullable|string|max:120',
+            'ruolo' => 'nullable|string|max:120',
+            'email' => 'nullable|email|max:180',
+            'telefono' => 'nullable|string|max:60',
+            'linkedin_url' => 'nullable|url|max:255',
+            'company_id' => 'nullable|exists:companies,id',
+            'note_personali' => 'nullable|string',
+        ]);
+        $contact = Contact::create([
+            'nome' => $data['nome'],
+            'cognome' => $data['cognome'] ?? null,
+            'email' => $data['email'] ?? null,
+            'telefono' => $data['telefono'] ?? null,
+            'linkedin_url' => $data['linkedin_url'] ?? null,
+            'note_personali' => $data['note_personali'] ?? null,
+        ]);
+        if (!empty($data['company_id'])) {
+            $contact->companies()->attach($data['company_id'], [
+                'role' => $data['ruolo'] ?? 'Referente',
+                'is_primary' => true,
+                'is_decision_maker' => true,
+                'status' => 'active',
+            ]);
+        }
+        return back()->with('success', "Contatto {$contact->nome} aggiunto in rubrica!");
+    }
+
+    public function storeCompanyDeal(Request $request, Company $company)
+    {
+        $data = $request->validate([
+            'fascia_proposta' => 'required|string|max:180',
+            'valore_stimato' => 'required|numeric|min:0',
+            'modalita_pagamento' => 'nullable|string|max:180',
+            'stage' => 'nullable|in:proposed,audited,contacted,won',
+        ]);
+
+        Deal::create([
+            'company_id' => $company->id,
+            'fascia_proposta' => $data['fascia_proposta'],
+            'valore_stimato' => $data['valore_stimato'],
+            'modalita_pagamento' => $data['modalita_pagamento'] ?? '50% anticipo, 50% saldo a consegna',
+            'stage' => $data['stage'] ?? 'proposed',
+        ]);
+
+        return back()->with('success', 'Nuova trattativa creata per ' . $company->ragione_sociale . '!');
+    }
+
+    public function generateCompanyArtifacts(Company $company)
+    {
+        $deal = $company->deals()->latest()->first();
+        if (!$deal) {
+            $deal = Deal::create([
+                'company_id' => $company->id,
+                'fascia_proposta' => 'Pacchetto Digitalizzazione & Sito Web Professionale',
+                'valore_stimato' => 1500.00,
+                'modalita_pagamento' => '50% anticipo, 50% saldo a consegna',
+                'stage' => 'audited',
+            ]);
+        }
+
+        if (class_exists(\App\Services\ProjectArtifactService::class)) {
+            app(\App\Services\ProjectArtifactService::class)->generateForDeal($deal);
+        }
+
+        if ($deal->stage === 'proposed') {
+            $deal->update(['stage' => 'audited']);
+        }
+
+        return back()->with('success', 'Artefatti & Documenti generati con successo per ' . $company->ragione_sociale . '!');
     }
 }

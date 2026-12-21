@@ -23,13 +23,13 @@ class EnrichEntityJob implements ShouldQueue
     public int $timeout = 300;
     public int $tries = 2;
 
-    public function __construct(public Company|Contact $entity)
+    public function __construct(public Company|Contact $entity, public bool $notifyTelegram = true)
     {
     }
 
     public function handle(EntityEnrichmentService $enrichmentService, \App\Services\SocialAnalyzerService $socialAnalyzer, EmailSecurityAuditService $emailSecurityAudit): void
     {
-        $result = $enrichmentService->enrich($this->entity);
+        $result = ($this->entity instanceof Contact) ? app(\App\Services\PersonEnrichmentService::class)->enrich($this->entity) : $enrichmentService->enrich($this->entity);
 
         $socialSummary = [];
         if ($this->entity instanceof Company) {
@@ -171,7 +171,7 @@ class EnrichEntityJob implements ShouldQueue
         $token = config('services.telegram.bot_token', env('TELEGRAM_BOT_TOKEN'));
         $chatId = config('services.telegram.chat_id', env('TELEGRAM_CHAT_ID'));
 
-        if (!$token || !$chatId) {
+        if (!$this->notifyTelegram || !$token || !$chatId) {
             Log::warning('KESTREL Telegram EnrichEntityJob skipped: missing token or chat_id');
             return;
         }
