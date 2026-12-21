@@ -10,6 +10,7 @@ use App\Services\OllamaService;
 use App\Services\ProjectArtifactService;
 use App\Jobs\RunCompanyAuditJob;
 use App\Jobs\EnrichEntityJob;
+use App\Jobs\ExecuteMassiveSearchJob;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
 
@@ -37,10 +38,26 @@ class DashboardController extends Controller
             'won' => Deal::where('stage', 'won')->count(),
         ];
 
+        $queueSize = 0;
+        try {
+            $queueSize = \Illuminate\Support\Facades\Queue::size('default');
+        } catch (\Throwable $e) {
+            $queueSize = 0;
+        }
+
+        $failedJobsCount = 0;
+        try {
+            $failedJobsCount = \Illuminate\Support\Facades\DB::table('failed_jobs')->count();
+        } catch (\Throwable $e) {
+            $failedJobsCount = 0;
+        }
+
+        $completedJobs = (int) \Illuminate\Support\Facades\Cache::get('kestrel:stats:jobs_completed', 0);
+
         $settoriEsistenti = Company::whereNotNull('settore')->distinct()->pluck('settore');
         $nicchieEsistenti = Company::whereNotNull('nicchia_merceologica')->distinct()->pluck('nicchia_merceologica');
 
-        return view('dashboard', compact('draftCompanies', 'companies', 'dealsProposed', 'counts', 'settoriEsistenti', 'nicchieEsistenti'));
+        return view('dashboard', compact('draftCompanies', 'companies', 'dealsProposed', 'counts', 'settoriEsistenti', 'nicchieEsistenti', 'queueSize', 'failedJobsCount', 'completedJobs'));
     }
 
     public function contactsIndex(Request $request)
@@ -267,55 +284,83 @@ class DashboardController extends Controller
             return back()->with('error', 'Inserisci un comando valido.');
         }
 
+        $searchMode = $request->input('search_mode', 'single');
+        $lowerPrompt = strtolower(trim($prompt));
+
+        $massiveKeywords = [
+            'cerca', 'trova', 'lista', 'elenco', 'discovery',
+            'ristoranti', 'pizzerie', 'bar', 'parrucchieri', 'estetiste',
+            'officine', 'aziende', 'negozi', 'alberghi', 'hotel', 'agriturismi'
+        ];
+
+        $isMassive = ($searchMode === 'massive');
+        if (!$isMassive) {
+            foreach ($massiveKeywords as $kw) {
+                if (str_contains($lowerPrompt, $kw)) {
+                    $isMassive = true;
+                    break;
+                }
+            }
+        }
+
+        if ($isMassive) {
+            ExecuteMassiveSearchJob::dispatch($prompt);
+            return back()
+                ->with('last_search_mode', 'massive')
+                ->with('success', "🚀 Job di Ricerca Massiva Web (Discovery & Batch) per '{$prompt}' avviato in background su Redis! Riceverai un report Telegram a completamento.");
+        }
+
         $parsed = $ollamaService->parseCommand($prompt);
 
         if (empty($parsed)) {
-            return back()->with('error', 'Nessuna risposta da Ollama su M1.');
+            return back()->with('last_search_mode', $searchMode)->with('error', 'Nessuna risposta da Ollama su M1.');
         }
 
         $companyName = $parsed['ragione_sociale'] ?? null;
 
-        if ($companyName && strtolower($companyName) !== 'null') {
-            $riassunto = $prompt;
-            $sitoWeb = ($parsed['sito_web'] ?? null) !== 'null' ? ($parsed['sito_web'] ?? null) : null;
-            if ($sitoWeb) {
-                $riassunto .= " | Sito: {$sitoWeb}";
-            }
-
-            $company = Company::create([
-                'ragione_sociale' => $companyName,
-                'forma_giuridica' => ($parsed['forma_giuridica'] ?? null) !== 'null' ? ($parsed['forma_giuridica'] ?? null) : null,
-                'p_iva' => ($parsed['p_iva'] ?? null) !== 'null' ? ($parsed['p_iva'] ?? null) : null,
-                'settore' => ($parsed['settore'] ?? null) !== 'null' ? ($parsed['settore'] ?? null) : null,
-                'nicchia_merceologica' => ($parsed['nicchia_merceologica'] ?? null) !== 'null' ? ($parsed['nicchia_merceologica'] ?? null) : null,
-                'ateco' => 'VERIFICATO',
-                'intestatario' => ($parsed['referente'] ?? null) !== 'null' ? ($parsed['referente'] ?? null) : null,
-                'indirizzo' => ($parsed['comune'] ?? null) !== 'null' ? ($parsed['comune'] ?? 'Rovigo') : 'Rovigo',
-                'sito_web' => $sitoWeb,
-                'riassunto' => $riassunto,
-            ]);
-
-            if (!empty($parsed['referente']) && strtolower($parsed['referente']) !== 'null') {
-                $parts = explode(' ', trim($parsed['referente']), 2);
-                $contact = Contact::create([
-                    'nome' => $parts[0],
-                    'cognome' => $parts[1] ?? '',
-                    'sorgente' => 'ai_command',
-                ]);
-                $company->contacts()->attach($contact->id, [
-                    'role' => 'titolare',
-                    'is_decision_maker' => true,
-                    'is_primary' => true,
-                    'status' => 'active',
-                ]);
-            }
-
-            RunCompanyAuditJob::dispatch($company);
-
-            return back()->with('success', "Azienda '{$companyName}' creata e audit avviato su coda Redis!");
+        if (!$companyName || strtolower($companyName) === 'null' || trim($companyName) === '') {
+            return back()
+                ->with('last_search_mode', $searchMode)
+                ->with('info', '⚠️ Ollama non ha rilevato una ragione sociale valida per l\'inserimento singolo. Se intendevi cercare più aziende, seleziona "Ricerca Massiva Web" o usa termini come "ristoranti a Rovigo". (JSON: ' . json_encode($parsed) . ')');
         }
 
-        return back()->with('info', 'JSON ricevuto da Ollama: ' . json_encode($parsed));
+        $riassunto = $prompt;
+        $sitoWeb = ($parsed['sito_web'] ?? null) !== 'null' ? ($parsed['sito_web'] ?? null) : null;
+        if ($sitoWeb) {
+            $riassunto .= " | Sito: {$sitoWeb}";
+        }
+
+        $company = Company::create([
+            'ragione_sociale' => $companyName,
+            'forma_giuridica' => ($parsed['forma_giuridica'] ?? null) !== 'null' ? ($parsed['forma_giuridica'] ?? null) : null,
+            'p_iva' => ($parsed['p_iva'] ?? null) !== 'null' ? ($parsed['p_iva'] ?? null) : null,
+            'settore' => ($parsed['settore'] ?? null) !== 'null' ? ($parsed['settore'] ?? null) : null,
+            'nicchia_merceologica' => ($parsed['nicchia_merceologica'] ?? null) !== 'null' ? ($parsed['nicchia_merceologica'] ?? null) : null,
+            'ateco' => 'VERIFICATO',
+            'intestatario' => ($parsed['referente'] ?? null) !== 'null' ? ($parsed['referente'] ?? null) : null,
+            'indirizzo' => ($parsed['comune'] ?? null) !== 'null' ? ($parsed['comune'] ?? 'Rovigo') : 'Rovigo',
+            'sito_web' => $sitoWeb,
+            'riassunto' => $riassunto,
+        ]);
+
+        if (!empty($parsed['referente']) && strtolower($parsed['referente']) !== 'null') {
+            $parts = explode(' ', trim($parsed['referente']), 2);
+            $contact = Contact::create([
+                'nome' => $parts[0],
+                'cognome' => $parts[1] ?? '',
+                'sorgente' => 'ai_command',
+            ]);
+            $company->contacts()->attach($contact->id, [
+                'role' => 'titolare',
+                'is_decision_maker' => true,
+                'is_primary' => true,
+                'status' => 'active',
+            ]);
+        }
+
+        RunCompanyAuditJob::dispatch($company);
+
+        return back()->with('last_search_mode', $searchMode)->with('success', "Azienda '{$companyName}' creata e audit avviato su coda Redis!");
     }
 
     public function approveDeal(Deal $deal, ProjectArtifactService $artifactService)
@@ -352,5 +397,15 @@ class DashboardController extends Controller
         EnrichEntityJob::dispatch($contact);
 
         return back()->with('success', "Job di arricchimento dati online per '{$contact->nome} {$contact->cognome}' accodato su Redis! Riceverai notifica Telegram a completamento.");
+    }
+
+    public function retryFailedJobs()
+    {
+        try {
+            \Illuminate\Support\Facades\Artisan::call('queue:retry', ['id' => 'all']);
+            return back()->with('success', 'Tutti i job falliti sono stati rilanciati con successo!');
+        } catch (\Throwable $e) {
+            return back()->with('error', 'Errore nel rilancio dei job falliti: ' . $e->getMessage());
+        }
     }
 }

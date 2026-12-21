@@ -23,6 +23,7 @@ class CompanySnapshot extends Model
             'load_time_ms' => 'integer',
             'canali_esterni' => 'array',
             'delta_metrics' => 'array',
+            'social_channels' => 'array',
             'checked_at' => 'datetime',
         ];
     }

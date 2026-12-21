@@ -36,8 +36,13 @@ return [
     ],
 
     'telegram' => [
-        'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        'bot_token' => env('TELEGRAM_BOT_TOKEN', env('TELEGRAM_TOKEN')),
         'chat_id' => env('TELEGRAM_CHAT_ID'),
+    ],
+
+    'scout' => [
+        'max_results' => (int) env('SCOUT_MAX_RESULTS', 10),
+        'http_timeout' => (int) env('SCOUT_HTTP_TIMEOUT', 12),
     ],
 
 ];

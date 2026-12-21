@@ -80,6 +80,7 @@ SYS;
             'telefono_centralino' => $telefono,
             'email_generica' => $email,
             'stima_addetti' => $addetti,
+            'note_campo' => $note,
             'riassunto' => "[BOZZA DA VERIFICARE] {$note}",
         ]);
 

@@ -20,3 +20,4 @@ Route::put('/contacts/{contact}', [DashboardController::class, 'updateContact'])
 Route::post('/contacts/{contact}/enrich', [DashboardController::class, 'enrichContact'])->name('contacts.enrich');
 Route::post('/sources', [DashboardController::class, 'storeSource'])->name('sources.store');
 Route::post('/companies/{company}/enrich', [DashboardController::class, 'enrichCompany'])->name('companies.enrich');
+Route::post('/queue/retry-failed', [DashboardController::class, 'retryFailedJobs'])->name('queue.retry-failed');

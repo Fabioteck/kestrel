@@ -1,9 +1,9 @@
 # KESTREL — Architettura di Sistema & Pipeline v1
 
-## 1. Ingest da Strada (Telegram & Barra Comandi AI)
-Kestrel supporta la cattura rapida di prospect sul campo:
+## 1. Ingest da Strada & Motore di Ricerca Massivo Discovery
+Kestrel supporta la cattura rapida di prospect sul campo e la ricerca massiva web:
 - **Telegram Bot / Scout Service (`TelegramScoutService`):** Riceve messaggi testuali liberi tramite polling. Invia il testo a Ollama (es. su Mac M1 via LAN) con un prompt strutturato per estrarre in formato JSON: nome, cognome, azienda, forma giuridica, P.IVA, telefono, email, comune, settore, nicchia, stima addetti e note.
-- **Barra Comandi in Dashboard:** Permette all'operatore di inserire comandi o lead in linguaggio naturale direttamente dalla UI web principale, eseguendo il parsing e creando contestualmente la scheda azienda e il contatto associato.
+- **Barra Comandi & Motore Discovery Massivo (`MassiveSearchService` + `ExecuteMassiveSearchJob`):** Permette all'operatore di avviare ricerche massive multi-azienda in linguaggio naturale (es. *"Ristoranti a Rovigo"* o *"Parrucchieri ad Adria"*). Il servizio traduce il prompt tramite Ollama in parametri di ricerca, esegue ricerche web reali (Yahoo Search + DuckDuckGo HTML + directory pubbliche), estrae tramite Ollama solo le attività reali dai testi reali (Zero Invenzioni), crea le anagrafiche e accoda automaticamente `EnrichEntityJob` su Redis per ciascuna azienda scoperta, inviando un riepilogo Telegram a fine batch.
 
 ## 2. Schema Database (Modello Entità-Relazione)
 Il database PostgreSQL (`kestrel` con estensione `pgvector`) gestisce il ciclo di vita del lead attraverso 8 tabelle principali:

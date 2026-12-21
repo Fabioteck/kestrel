@@ -78,5 +78,12 @@ class RunCompanyAuditJob implements ShouldQueue
                 Log::error('KESTREL Telegram notify error', ['error' => $e->getMessage()]);
             }
         }
+
+        try {
+            \Illuminate\Support\Facades\Cache::increment('kestrel:stats:jobs_completed');
+        } catch (\Throwable $e) {
+            $val = (int) \Illuminate\Support\Facades\Cache::get('kestrel:stats:jobs_completed', 0) + 1;
+            \Illuminate\Support\Facades\Cache::forever('kestrel:stats:jobs_completed', $val);
+        }
     }
 }

@@ -13,7 +13,7 @@ class TelegramPollCommand extends Command
 
     public function handle(TelegramScoutService $scout): int
     {
-        $token = env('TELEGRAM_BOT_TOKEN');
+        $token = env('TELEGRAM_BOT_TOKEN', env('TELEGRAM_TOKEN'));
         $allowedChatId = (string) env('TELEGRAM_CHAT_ID');
 
         if (!$token) {

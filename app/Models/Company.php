@@ -32,6 +32,8 @@ class Company extends Model
         'codice_sdi',
         'messaging_channels',
         'social_profiles',
+        'note_campo',
+        'descrizione_ai',
     ];
 
     protected $casts = [

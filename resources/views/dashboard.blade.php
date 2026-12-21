@@ -39,6 +39,37 @@
             </div>
         </div>
 
+        <!-- Job Monitor Bar -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl px-5 py-3 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
+            <div class="flex items-center gap-6">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-layer-group text-sky-400"></i>
+                    <span class="text-slate-400">Job in Coda (Redis):</span>
+                    <span class="font-bold text-sky-300 text-sm">{{ $queueSize ?? 0 }}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-check-circle text-emerald-400"></i>
+                    <span class="text-slate-400">Job Completati:</span>
+                    <span class="font-bold text-emerald-300 text-sm">{{ $completedJobs ?? 0 }}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
+                    <span class="text-slate-400">Job Falliti:</span>
+                    <span class="font-bold {{ ($failedJobsCount ?? 0) > 0 ? 'text-rose-400 animate-pulse' : 'text-slate-300' }} text-sm">{{ $failedJobsCount ?? 0 }}</span>
+                </div>
+            </div>
+            @if(($failedJobsCount ?? 0) > 0)
+            <form action="{{ route('queue.retry-failed') }}" method="POST">
+                @csrf
+                <button type="submit" class="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-solid fa-rotate-right"></i> Rilancia Job Falliti (Retry All)
+                </button>
+            </form>
+            @else
+            <span class="text-slate-500 italic">Nessun errore in coda</span>
+            @endif
+        </div>
+
         @if(session('success'))
             <div class="bg-emerald-950/70 border border-emerald-700 text-emerald-200 px-4 py-3 rounded-lg text-sm">{{ session('success') }}</div>
         @endif
@@ -49,13 +80,27 @@
             <div class="bg-sky-950/70 border border-sky-700 text-sky-200 px-4 py-3 rounded-lg text-sm">{{ session('info') }}</div>
         @endif
 
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-            <form action="{{ route('command.execute') }}" method="POST" class="flex flex-col sm:flex-row gap-3">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between text-xs text-slate-400 gap-2">
+                <span class="font-bold text-slate-200"><i class="fa-solid fa-brain mr-1 text-emerald-400"></i> Barra Comandi & Motore Discovery AI (Zero Invenzioni)</span>
+                <div class="flex items-center gap-4">
+                    @php $lastMode = session('last_search_mode', 'single'); @endphp
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="radio" name="search_mode" value="single" @checked($lastMode === 'single') form="command-form" class="peer accent-emerald-500 focus:ring-0 bg-slate-950 border-slate-700">
+                        <span class="text-slate-400 peer-checked:text-emerald-400 peer-checked:font-semibold transition">Inserimento Singolo</span>
+                    </label>
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="radio" name="search_mode" value="massive" @checked($lastMode === 'massive') form="command-form" class="peer accent-emerald-500 focus:ring-0 bg-slate-950 border-slate-700">
+                        <span class="text-slate-400 peer-checked:text-emerald-400 peer-checked:font-semibold transition">Ricerca Massiva Web (Discovery & Batch)</span>
+                    </label>
+                </div>
+            </div>
+            <form id="command-form" action="{{ route('command.execute') }}" method="POST" class="flex flex-col sm:flex-row gap-3">
                 @csrf
-                <input type="text" name="prompt" placeholder="Es: Aggiungi Plastica Veneta SRL a Rovigo, produce vasi da fiori, referente Luca Verdi..."
+                <input type="text" name="prompt" placeholder="Es. Singolo: 'Aggiungi Plastica Veneta SRL a Rovigo' | Massivo: 'Ristoranti a Rovigo' o 'Parrucchieri ad Adria'..."
                     class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-emerald-500">
-                <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-5 py-2.5 rounded-lg text-sm transition">
-                    Esegui AI
+                <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-5 py-2.5 rounded-lg text-sm transition flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-bolt"></i> Esegui AI
                 </button>
             </form>
         </div>

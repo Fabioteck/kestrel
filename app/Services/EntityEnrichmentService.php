@@ -14,12 +14,16 @@ class EntityEnrichmentService
     protected string $url;
     protected string $model;
     protected int $timeout;
+    protected int $maxResults;
+    protected int $httpTimeout;
 
     public function __construct()
     {
         $this->url = rtrim(env('OLLAMA_URL', 'http://192.168.178.186:11434'), '/');
         $this->model = env('OLLAMA_MODEL', 'qwen2.5-coder:3b');
-        $this->timeout = (int) env('OLLAMA_TIMEOUT', 120);
+        $this->timeout = (int) env('OLLAMA_TIMEOUT', 20);
+        $this->maxResults = (int) config('services.scout.max_results', 10);
+        $this->httpTimeout = (int) config('services.scout.http_timeout', 12);
     }
 
     public function enrich(Company|Contact $entity): array
@@ -33,9 +37,9 @@ class EntityEnrichmentService
         return ['found' => [], 'not_found' => []];
     }
 
-    protected function performMultiSourceScrapeAndExtract(string $name, ?string $location, ?string $sector, ?string $officialUrl): array
+    protected function performMultiSourceScrapeAndExtract(string $name, ?string $location, ?string $sector, ?string $officialUrl, ?string $knownEmail = null): array
     {
-        $loc = $location ?? 'Italia';
+        $loc = $this->extractItalianComune($location);
         $sec = $sector ?? 'business';
 
         $searchQueries = [
@@ -44,19 +48,32 @@ class EntityEnrichmentService
             "{$name} {$loc} (tripadvisor OR booking OR paginegialle OR instagram OR facebook)"
         ];
 
+        // Add reverse email search query if email is known
+        if ($knownEmail && filter_var($knownEmail, FILTER_VALIDATE_EMAIL)) {
+            $searchQueries[] = "\"{$knownEmail}\"";
+        }
+
         $scrapedTexts = [];
         $visitedUrls = [];
         $allHtmlContent = '';
+        $queryCount = 0;
 
         // 1. Scrape official URL if provided, plus potential /contatti page
+        $officialHtmlContent = '';
         if ($officialUrl && filter_var($officialUrl, FILTER_VALIDATE_URL)) {
             $cleanOfficialUrl = rtrim($officialUrl, '/');
             $officialHtml = $this->scrapeUrl($cleanOfficialUrl);
             if ($officialHtml) {
+                $officialHtmlContent = $officialHtml;
                 $allHtmlContent .= "\n" . $officialHtml;
                 $visitedUrls[$cleanOfficialUrl] = 'Sito Web Aziendale';
                 $text = strip_tags($officialHtml);
-                $scrapedTexts[] = "Sito Ufficiale ({$cleanOfficialUrl}):\n" . substr($text, 0, 4000);
+                $scrapedTexts[] = "Sito Ufficiale ({$cleanOfficialUrl}):\n" . substr($text, 0, 15000);
+
+                if (preg_match('/<footer[^>]*>(.*?)<\/footer>/si', $officialHtml, $footerMatch)) {
+                    $footerText = strip_tags($footerMatch[1]);
+                    $scrapedTexts[] = "Footer Sito Ufficiale:\n" . $footerText;
+                }
 
                 // Look for contact page link
                 if (preg_match('/href="([^"]*(?:contatti|contact)[^"]*)"/i', $officialHtml, $matchContact)) {
@@ -79,14 +96,28 @@ class EntityEnrichmentService
             }
         }
 
-        // 2. Perform DuckDuckGo HTML searches with rotation and pause
+        // 2. Perform Yahoo Search queries FIRST (Primary & Fast Engine)
         foreach ($searchQueries as $idx => $query) {
-            if ($idx > 0) {
-                usleep(500000); // 0.5s pause between queries
+            if ($queryCount >= $this->maxResults) {
+                break;
             }
+            if ($idx > 0) {
+                usleep(500000); // 0.5s pause
+            }
+            $queryCount++;
+            $this->scrapeYahooSearch($query, $visitedUrls, $allHtmlContent, $scrapedTexts);
+        }
+
+        // 3. Perform DuckDuckGo HTML searches as secondary/fallback with short timeout
+        foreach ($searchQueries as $idx => $query) {
+            if ($queryCount >= $this->maxResults) {
+                break;
+            }
+            usleep(500000); // 0.5s pause
+            $queryCount++;
             try {
-                Log::info('KESTREL EntityEnrichmentService searching web', ['query' => $query]);
-                $searchResp = Http::timeout(15)
+                Log::info('KESTREL EntityEnrichmentService searching DuckDuckGo (fallback)', ['query' => $query]);
+                $searchResp = Http::timeout(5)
                     ->withUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) KestrelScout/2.0')
                     ->asForm()
                     ->post('https://html.duckduckgo.com/html/', [
@@ -103,7 +134,7 @@ class EntityEnrichmentService
                     preg_match_all('/<a[^>]+class="result__snippet"[^>]*>(.*?)<\/a>/s', $html, $snippetMatches);
                     $snippets = $snippetMatches[1] ?? [];
 
-                    $combinedSnippetText = "Risultati Ricerca Web per '{$query}':\n";
+                    $combinedSnippetText = "Risultati Ricerca Web (DDG Fallback) per '{$query}':\n";
                     foreach ($snippets as $i => $snip) {
                         $cleanSnip = trim(strip_tags($snip));
                         $targetUrl = $urls[$i] ?? '';
@@ -115,25 +146,34 @@ class EntityEnrichmentService
                         }
                         if ($targetUrl && filter_var($targetUrl, FILTER_VALIDATE_URL) && !str_contains($targetUrl, 'duckduckgo.com')) {
                             $normUrl = rtrim($targetUrl, '/');
-                            $visitedUrls[$normUrl] = $this->categorizeUrl($normUrl);
-                            $combinedSnippetText .= "- URL: {$normUrl}\n  Snippet: {$cleanSnip}\n";
+                            if (!isset($visitedUrls[$normUrl])) {
+                                $visitedUrls[$normUrl] = $this->categorizeUrl($normUrl);
+                                $combinedSnippetText .= "- URL: {$normUrl}\n  Snippet: {$cleanSnip}\n";
+                            }
                         }
                     }
                     $scrapedTexts[] = $combinedSnippetText;
                 }
             } catch (\Throwable $e) {
-                Log::error('KESTREL EntityEnrichmentService web search error', ['query' => $query, 'error' => $e->getMessage()]);
+                Log::error('KESTREL EntityEnrichmentService DDG search error', ['query' => $query, 'error' => $e->getMessage()]);
             }
         }
 
         $allText = implode("\n\n", $scrapedTexts) . "\n\n" . strip_tags($allHtmlContent);
 
-        // --- DETERMINISTIC EXTRACTION (DOM + Regex) ---
+        // --- DETERMINISTIC EXTRACTION (DOM + Regex) with Priority on Official Website ---
+        $officialText = $officialHtmlContent ? strip_tags($officialHtmlContent) : '';
+        $pIvaOfficial = $officialText ? $this->extractPartitaIva($officialText) : null;
+        $pIvaGeneral = $this->extractPartitaIva($allText);
+        $finalPIva = $pIvaOfficial ?? $pIvaGeneral;
+
         $extracted = [
-            'p_iva' => $this->extractPartitaIva($allText),
+            'p_iva' => $finalPIva,
             'pec' => $this->extractPec($allHtmlContent, $allText),
+            'sdi' => $this->extractCodiceSdi($allHtmlContent, $allText),
             'email' => $this->extractEmail($allHtmlContent, $allText),
             'phone' => $this->extractPhone($allHtmlContent, $allText),
+            'address' => $this->extractAddress($allHtmlContent, $allText),
             'social_and_directories' => $this->extractSocialAndDirectories($allHtmlContent, $visitedUrls),
         ];
 
@@ -144,10 +184,66 @@ class EntityEnrichmentService
         ];
     }
 
+    protected function extractItalianComune(?string $address): string
+    {
+        if (!$address) {
+            return 'Rovigo';
+        }
+        if (preg_match('/\b\d{5}\b\s+([a-zA-Z\s]+)(?:\s+[A-Z]{2})?/u', $address, $m)) {
+            $city = trim($m[1]);
+            if ($city && !str_contains(strtolower($city), 'str') && !str_contains(strtolower($city), 'alle')) {
+                return $city;
+            }
+        }
+        if (preg_match('/\b(str\.|strasse|avenue|road|allee)\b/ui', $address) || strlen($address) > 40) {
+            return 'Rovigo';
+        }
+        return trim($address);
+    }
+
+    protected function scrapeYahooSearch(string $query, array &$visitedUrls, string &$allHtmlContent, array &$scrapedTexts): void
+    {
+        try {
+            Log::info('KESTREL EntityEnrichmentService searching Yahoo', ['query' => $query]);
+            $searchResp = Http::timeout($this->httpTimeout)
+                ->withUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) KestrelScout/2.0')
+                ->get('https://search.yahoo.com/search', [
+                    'p' => $query,
+                ]);
+
+            if ($searchResp->successful()) {
+                $html = $searchResp->body();
+                $allHtmlContent .= "\n" . $html;
+
+                preg_match_all('/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>/s', $html, $matches);
+                $urls = $matches[1] ?? [];
+                $anchors = $matches[2] ?? [];
+
+                $combinedSnippetText = "Risultati Ricerca Yahoo per '{$query}':\n";
+                foreach ($urls as $i => $targetUrl) {
+                    if (str_contains($targetUrl, 'yahoo.com') || str_contains($targetUrl, 'microsoft.com') || str_contains($targetUrl, 'bing.com') || str_contains($targetUrl, 'yql')) {
+                        continue;
+                    }
+                    if (filter_var($targetUrl, FILTER_VALIDATE_URL)) {
+                        $normUrl = rtrim($targetUrl, '/');
+                        if (!isset($visitedUrls[$normUrl])) {
+                            $visitedUrls[$normUrl] = $this->categorizeUrl($normUrl);
+                            $cleanAnchor = trim(strip_tags($anchors[$i] ?? ''));
+                            $combinedSnippetText .= "- URL: {$normUrl}\n  Anchor: {$cleanAnchor}\n";
+                        }
+                    }
+                }
+                $scrapedTexts[] = $combinedSnippetText;
+            }
+        } catch (\Throwable $e) {
+            Log::error('KESTREL EntityEnrichmentService Yahoo search error', ['query' => $query, 'error' => $e->getMessage()]);
+        }
+    }
+
     protected function scrapeUrl(string $url): ?string
     {
         try {
-            $resp = Http::timeout(10)->withUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) KestrelScout/2.0')->get($url);
+            $resp = Http::timeout($this->httpTimeout)->withUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) KestrelScout/2.0')->get($url);
             if ($resp->successful()) {
                 return $resp->body();
             }
@@ -157,13 +253,44 @@ class EntityEnrichmentService
         return null;
     }
 
+    protected function extractCodiceSdi(string $html, string $text): ?string
+    {
+        if (preg_match('/(?:sdi|codice\s*destinatario)\D{0,10}?([a-zA-Z0-9]{7})\b/ui', $html . ' ' . $text, $matches)) {
+            return strtoupper($matches[1]);
+        }
+        return null;
+    }
+
+    protected function extractAddress(string $html, string $text): ?string
+    {
+        $pattern = '/\b(?:via|viale|piazza|corso|largo|strada|vicolo|localit[aà]|loc\.|frazione|fraz\.)\s+[a-zA-Z0-9\s,\.\-\/°º]{3,70}?\b\d{5}\b\s+[a-zA-Z\s]{2,30}/ui';
+        if (preg_match($pattern, $html . ' ' . $text, $matches)) {
+            $addr = trim($matches[0]);
+            if (strlen($addr) <= 80 && preg_match('/\b\d{5}\b/', $addr) && preg_match('/\b(?:via|viale|piazza|corso|largo|strada|vicolo|localit[aà]|loc\.|frazione|fraz\.)\b/ui', $addr)) {
+                return $addr;
+            }
+        }
+        return null;
+    }
+
+    protected function validateAddress(?string $addr): ?string
+    {
+        $clean = $this->clean($addr);
+        if (!$clean) return null;
+        if (strlen($clean) > 80) return null;
+        $hasIndicator = preg_match('/\b(?:via|viale|piazza|corso|largo|strada|vicolo|localit[aà]|loc\.|frazione|fraz\.)\b/ui', $clean);
+        $hasCapOrNumber = preg_match('/\b\d{5}\b/', $clean) || preg_match('/\d+/', $clean);
+        if ($hasIndicator && $hasCapOrNumber) {
+            return $clean;
+        }
+        return null;
+    }
+
     protected function extractPartitaIva(string $text): ?string
     {
-        // Look for 11 digits preceded by piva / partita iva / cf / codice fiscale
         if (preg_match('/(?:p[.-]?\s*iva|partita\s*iva|piva|c[.]?f[.]?)\D{0,10}?([0-9]{11})\b/ui', $text, $matches)) {
             return $matches[1];
         }
-        // Fallback: standalone 11-digit number starting with 01-09 or 1-9 in Italy
         if (preg_match('/\b([0-9]{11})\b/', $text, $matches)) {
             return $matches[1];
         }
@@ -194,7 +321,7 @@ class EntityEnrichmentService
         $emails = array_unique($matches[0] ?? []);
 
         $pecKeywords = ['pec', 'legalmail', 'arubapec', 'registerpec', 'postecert', 'infocert', 'sicurezzapostale'];
-        $junkKeywords = ['sentry', 'wix', 'example.com', 'domain.com', 'email.com', 'test', 'png', 'jpg', 'jpeg', 'svg'];
+        $junkKeywords = ['sentry', 'wix', 'example.com', 'domain.com', 'email.com', 'test', 'png', 'jpg', 'jpeg', 'svg', 'duckduckgo.com', 'error-lite', 'yahoo.com', 'microsoft.com'];
 
         foreach ($emails as $email) {
             $lowerEmail = strtolower($email);
@@ -216,14 +343,13 @@ class EntityEnrichmentService
             }
             if ($isJunk) continue;
 
-            return $email; // Return first valid standard email
+            return $email;
         }
         return null;
     }
 
     protected function extractPhone(string $html, string $text): ?string
     {
-        // Look in tel: links first
         if (preg_match_all('/href="tel:([^"]+)"/i', $html, $telMatches)) {
             foreach ($telMatches[1] as $tel) {
                 $cleanTel = trim($tel);
@@ -233,7 +359,6 @@ class EntityEnrichmentService
             }
         }
 
-        // Regex for Italian landlines and mobiles in text
         if (preg_match('/(?:\+39|0039)?[\s\-\/]?0\d{1,4}[\s\-\/]?\d{5,8}|(?:\+39|0039)?[\s\-\/]?3\d{2}[\s\-\/]?\d{6,7}/', $text, $phoneMatch)) {
             return trim($phoneMatch[0]);
         }
@@ -249,19 +374,30 @@ class EntityEnrichmentService
             'linkedin' => null,
             'tiktok' => null,
             'youtube' => null,
+            'soundcloud' => null,
             'tripadvisor' => null,
             'booking' => null,
             'pagine_gialle' => null,
             'google_business' => null,
         ];
 
-        // Extract all hrefs from html
         preg_match_all('/href="([^"]+)"/i', $html, $hrefMatches);
         $allHrefs = array_merge($hrefMatches[1] ?? [], array_keys($visitedUrls));
+
+        $junkFragments = ['/sharer', '/share', '/intent', '/explore', '/login', '/signup', '/auth', '/help', '/support', '/about', '/contact', 'tr.php', 'sharer.php'];
 
         foreach ($allHrefs as $url) {
             $norm = rtrim($url, '/');
             $lower = strtolower($norm);
+
+            $isJunk = false;
+            foreach ($junkFragments as $jf) {
+                if (str_contains($lower, $jf)) {
+                    $isJunk = true;
+                    break;
+                }
+            }
+            if ($isJunk) continue;
 
             if (str_contains($lower, 'facebook.com/') && !$socialProfiles['facebook']) {
                 $socialProfiles['facebook'] = $norm;
@@ -271,8 +407,10 @@ class EntityEnrichmentService
                 $socialProfiles['linkedin'] = $norm;
             } elseif (str_contains($lower, 'tiktok.com/') && !$socialProfiles['tiktok']) {
                 $socialProfiles['tiktok'] = $norm;
-            } elseif (str_contains($lower, 'youtube.com/') && !$socialProfiles['youtube']) {
+            } elseif ((str_contains($lower, 'youtube.com/') || str_contains($lower, 'youtu.be/')) && !$socialProfiles['youtube']) {
                 $socialProfiles['youtube'] = $norm;
+            } elseif (str_contains($lower, 'soundcloud.com/') && !$socialProfiles['soundcloud']) {
+                $socialProfiles['soundcloud'] = $norm;
             } elseif (str_contains($lower, 'tripadvisor.') && !$socialProfiles['tripadvisor']) {
                 $socialProfiles['tripadvisor'] = $norm;
             } elseif (str_contains($lower, 'booking.com/') && !$socialProfiles['booking']) {
@@ -287,29 +425,57 @@ class EntityEnrichmentService
         return array_filter($socialProfiles, fn($v) => !empty($v));
     }
 
+    protected function normalizeAddress(string $address): string
+    {
+        $addr = trim($address);
+        $addr = preg_replace('/\b(?:loc\.?|localit[aà]|fraz\.?|frazione|zona|ctr\.?|contrada)\b/ui', 'Via', $addr);
+        $addr = preg_replace('/\s+/', ' ', $addr);
+        return $addr;
+    }
+
     protected function geolocateAddress(string $address): ?array
     {
         if (empty($address)) return null;
-        try {
-            Log::info('KESTREL EntityEnrichmentService geolocating address via Nominatim', ['address' => $address]);
-            $resp = Http::timeout(10)
-                ->withUserAgent('KestrelB2BScout/1.0 (kestrel@soundserver)')
-                ->get('https://nominatim.openstreetmap.org/search', [
-                    'q' => $address,
-                    'format' => 'json',
-                    'limit' => 1,
-                ]);
-            if ($resp->successful() && !empty($resp->json())) {
-                $data = $resp->json()[0];
-                if (isset($data['lat'], $data['lon'])) {
-                    return [
-                        'lat' => (float) $data['lat'],
-                        'lng' => (float) $data['lon'],
-                    ];
-                }
+        $normalizedAddress = $this->normalizeAddress($address);
+        
+        $queries = [$normalizedAddress];
+        if (preg_match('/\d+/', $normalizedAddress)) {
+            $noNumber = preg_replace('/\s+\d+[\w\/]*\b/', '', $normalizedAddress);
+            if ($noNumber !== $normalizedAddress) {
+                $queries[] = trim($noNumber, ', ');
             }
-        } catch (\Throwable $e) {
-            Log::error('KESTREL EntityEnrichmentService geocode error', ['address' => $address, 'error' => $e->getMessage()]);
+        }
+        if (preg_match('/\b(\d{5})\b\s+([a-zA-Z\s]+)/ui', $normalizedAddress, $mCap)) {
+            $cap = $mCap[1];
+            $comune = trim(preg_replace('/\b(prov|pr|rovigo|venezia|padova|verona|treviso|vicenza|belluno|fe|pd|ro|ve|vr|tv|vi|bl)\b/ui', '', $mCap[2]));
+            if ($comune) {
+                $queries[] = "{$cap} {$comune}, Italia";
+            }
+        }
+
+        foreach ($queries as $q) {
+            try {
+                Log::info('KESTREL EntityEnrichmentService geolocating address via Nominatim', ['query' => $q]);
+                $resp = Http::timeout($this->httpTimeout)
+                    ->withUserAgent('KestrelB2BScout/1.0 (kestrel@soundserver)')
+                    ->get('https://nominatim.openstreetmap.org/search', [
+                        'q' => $q,
+                        'format' => 'json',
+                        'limit' => 1,
+                    ]);
+                if ($resp->successful() && !empty($resp->json())) {
+                    $data = $resp->json()[0];
+                    if (isset($data['lat'], $data['lon'])) {
+                        return [
+                            'lat' => (float) $data['lat'],
+                            'lng' => (float) $data['lon'],
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::error('KESTREL EntityEnrichmentService geocode error', ['query' => $q, 'error' => $e->getMessage()]);
+            }
+            usleep(300000);
         }
         return null;
     }
@@ -320,6 +486,8 @@ class EntityEnrichmentService
         if (str_contains($lower, 'linkedin.com')) return 'LinkedIn';
         if (str_contains($lower, 'facebook.com')) return 'Facebook';
         if (str_contains($lower, 'instagram.com')) return 'Instagram';
+        if (str_contains($lower, 'youtube.com') || str_contains($lower, 'youtu.be')) return 'YouTube';
+        if (str_contains($lower, 'soundcloud.com')) return 'SoundCloud';
         if (str_contains($lower, 'tripadvisor.')) return 'TripAdvisor';
         if (str_contains($lower, 'booking.com')) return 'Booking';
         if (str_contains($lower, 'paginegialle.it')) return 'Pagine Gialle';
@@ -331,17 +499,23 @@ class EntityEnrichmentService
 
     protected function enrichCompany(Company $company): array
     {
-        $name = trim("{$company->ragione_sociale} {$company->forma_giuridica}");
+        $rawName = $company->ragione_sociale;
+        $cleanName = trim(preg_replace('/\b(s\.?r\.?l\.?|s\.?p\.?a\.?|s\.?n\.?c\.?|s\.?a\.?s\.?|s\.?c\.?r\.?l\.?)\b/ui', '', $rawName));
+        if ($company->forma_giuridica) {
+            $cleanName = preg_replace('/\b' . preg_quote($company->forma_giuridica, '/') . '\b/ui', '', $cleanName);
+        }
+        $cleanName = trim(preg_replace('/\s+/', ' ', $cleanName));
+
         $location = $company->indirizzo ?? 'Italia';
         $sector = $company->settore ?? $company->nicchia_merceologica ?? 'business';
+        $knownEmail = $company->email_generica ?? $company->pec;
 
-        $multiSource = $this->performMultiSourceScrapeAndExtract($name, $location, $sector, $company->sito_web);
+        $multiSource = $this->performMultiSourceScrapeAndExtract($cleanName, $location, $sector, $company->sito_web, $knownEmail);
 
         $realText = $multiSource['text'];
         $visitedUrls = $multiSource['visited_urls'];
         $deterministic = $multiSource['deterministic'];
 
-        // Ollama restricted strictly to address cleaning and summary notes
         $systemPrompt = <<<SYS
 Sei un assistente di intelligence commerciale B2B rigoroso. Ti è stato fornito del testo estratto da fonti web e registri pubblici per l'azienda.
 REGOLA TASSATIVA: NON inventare nulla. Estrai o pulisci SOLO le informazioni testuali richieste in formato JSON rigoroso:
@@ -351,7 +525,7 @@ REGOLA TASSATIVA: NON inventare nulla. Estrai o pulisci SOLO le informazioni tes
 }
 SYS;
 
-        $userPrompt = "Testo estratto per l'azienda {$name}:\n" . $realText;
+        $userPrompt = "Testo estratto per l'azienda {$company->ragione_sociale}:\n" . substr($realText, 0, 3000);
         $rawResponse = $this->callOllama($systemPrompt, $userPrompt);
         
         $found = [];
@@ -364,8 +538,8 @@ SYS;
         $socialProfiles = $deterministic['social_and_directories'];
         $sitoWeb = $company->sito_web ?? array_key_first($visitedUrls);
 
-        $indirizzoCivico = $this->clean($rawResponse['indirizzo_civico'] ?? null);
-        $riassuntoOnline = $this->clean($rawResponse['riassunto_online'] ?? null) ?? "Dati verificati da ricerca web multi-sorgente deterministica.";
+        $indirizzoCivico = $this->validateAddress($rawResponse['indirizzo_civico'] ?? null) ?? $this->validateAddress($deterministic['address'] ?? null);
+        $riassuntoOnline = $this->clean($rawResponse['riassunto_online'] ?? null) ?? "Dati verificati da ricerca web multi-sorgente deterministica (Yahoo + DDG).";
 
         $updateData = [];
         if (!$company->p_iva && $pIva) { $updateData['p_iva'] = $pIva; $found['p_iva'] = $pIva; }
@@ -373,8 +547,8 @@ SYS;
         if (!$company->email_generica && $email) { $updateData['email_generica'] = $email; $found['email_generica'] = $email; }
         if (!$company->telefono_centralino && $tel) { $updateData['telefono_centralino'] = $tel; $found['telefono_centralino'] = $tel; }
 
-        $targetAddress = $indirizzoCivico ?? $company->indirizzo;
-        if ($targetAddress && (!$company->indirizzo || $company->indirizzo !== $targetAddress)) {
+        $targetAddress = $indirizzoCivico ?? $deterministic['address'] ?? $company->indirizzo;
+        if ($targetAddress && (!$company->indirizzo || $company->indirizzo !== $targetAddress || empty($company->lat) || empty($company->lng))) {
             $updateData['indirizzo'] = $targetAddress;
             $found['indirizzo'] = $targetAddress;
             $coords = $this->geolocateAddress($targetAddress);
@@ -408,9 +582,8 @@ SYS;
         }
 
         if ($riassuntoOnline) {
-            $currentRiassunto = $company->riassunto ?? '';
-            $updateData['riassunto'] = $currentRiassunto ? "{$currentRiassunto}\n[Arricchimento Deterministico]: {$riassuntoOnline}" : $riassuntoOnline;
-            $found['riassunto_online'] = $riassuntoOnline;
+            $updateData['descrizione_ai'] = $riassuntoOnline;
+            $found['descrizione_ai'] = $riassuntoOnline;
         }
 
         if (!empty($updateData)) {
@@ -419,7 +592,7 @@ SYS;
 
         $sourcesCount = 0;
         foreach ($visitedUrls as $url => $category) {
-            $this->saveSource($company, $url, $category, "URL visitato da motore multi-sorgente per {$name}");
+            $this->saveSource($company, $url, $category, "URL visitato da motore multi-fonte per {$company->ragione_sociale}");
             $sourcesCount++;
         }
         if ($sitoWeb && !isset($visitedUrls[rtrim($sitoWeb, '/')])) {
@@ -427,7 +600,7 @@ SYS;
             $sourcesCount++;
         }
 
-        $allPossibleFields = ['p_iva', 'pec', 'email_generica', 'telefono_centralino', 'indirizzo', 'lat', 'lng', 'sito_web', 'social_profiles', 'riassunto_online'];
+        $allPossibleFields = ['p_iva', 'pec', 'email_generica', 'telefono_centralino', 'indirizzo', 'lat', 'lng', 'sito_web', 'social_profiles', 'descrizione_ai'];
         foreach ($allPossibleFields as $field) {
             if (!isset($found[$field]) && empty($company->{$field})) {
                 $notFound[] = $field;
@@ -445,8 +618,9 @@ SYS;
     {
         $fullName = trim("{$contact->nome} {$contact->cognome}");
         $companyName = $contact->companies()->first()?->ragione_sociale ?? 'Azienda B2B';
+        $knownEmail = $contact->email_personale;
 
-        $multiSource = $this->performMultiSourceScrapeAndExtract("{$fullName} {$companyName}", null, null, $contact->linkedin_url);
+        $multiSource = $this->performMultiSourceScrapeAndExtract("{$fullName} {$companyName}", null, null, $contact->linkedin_url, $knownEmail);
 
         $realText = $multiSource['text'];
         $visitedUrls = $multiSource['visited_urls'];
@@ -460,7 +634,7 @@ REGOLA TASSATIVA: Estrai SOLO riassunto professionale in formato JSON:
 }
 SYS;
 
-        $userPrompt = "Testo estratto per il contatto {$fullName}:\n" . $realText;
+        $userPrompt = "Testo estratto per il contatto {$fullName}:\n" . substr($realText, 0, 3000);
         $rawResponse = $this->callOllama($systemPrompt, $userPrompt);
 
         $found = [];
@@ -503,7 +677,7 @@ SYS;
 
         $sourcesCount = 0;
         foreach ($visitedUrls as $url => $category) {
-            $this->saveSource($contact, $url, $category, "URL visitato da motore multi-sorgente per {$fullName}");
+            $this->saveSource($contact, $url, $category, "URL visitato da motore multi-fonte per {$fullName}");
             $sourcesCount++;
         }
         if ($linkedin && !isset($visitedUrls[rtrim($linkedin, '/')])) {

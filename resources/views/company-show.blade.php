@@ -113,13 +113,77 @@
                     @if(!empty($company->social_profiles['tripadvisor']))
                         <a href="{{ $company->social_profiles['tripadvisor'] }}" target="_blank" class="px-2 py-1 bg-emerald-600/10 text-emerald-300 border border-emerald-600/20 text-xs rounded-md hover:underline"><i class="fa-solid fa-utensils mr-1"></i> TripAdvisor</a>
                     @endif
+                    @if(!empty($company->social_profiles['booking']))
+                        <a href="{{ $company->social_profiles['booking'] }}" target="_blank" class="px-2 py-1 bg-blue-600/10 text-blue-300 border border-blue-600/20 text-xs rounded-md hover:underline"><i class="fa-solid fa-hotel mr-1"></i> Booking</a>
+                    @endif
                 </div>
 
-                @if($company->riassunto)
-                    <p class="text-slate-300 text-xs mt-3 bg-slate-900/60 p-2.5 rounded border border-dark-border">
-                        <strong>Nota / Riassunto:</strong> {{ $company->riassunto }}
-                    </p>
-                @endif
+                @php
+                    $emailAudit = (new \App\Services\EmailSecurityAuditService)->audit($company->email_generica ?? $company->pec);
+                    $rawDesc = $company->descrizione_ai ?? $company->riassunto ?? 'Nessun profilo o storia aziendale registrata.';
+                @endphp
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
+                    @if($company->note_campo)
+                        <div class="bg-amber-500/10 border border-amber-500/20 p-3 rounded-lg">
+                            <span class="text-[11px] uppercase font-bold text-amber-400 block mb-1"><i class="fa-solid fa-person-walking-arrow-right mr-1"></i> Note Campo (Telegram)</span>
+                            <p class="text-slate-200 text-xs">{{ $company->note_campo }}</p>
+                        </div>
+                    @endif
+
+                    <!-- Executive Brief Commerciale -->
+                    <div class="bg-slate-900/90 border border-cyan-500/30 p-4 rounded-xl shadow-lg">
+                        <span class="text-[11px] uppercase font-extrabold text-cyan-400 block mb-2 flex items-center gap-1.5">
+                            <i class="fa-solid fa-file-invoice-dollar"></i> Executive Brief Commerciale
+                        </span>
+                        <div class="space-y-2 text-xs text-slate-300">
+                            <div>
+                                <strong class="text-white block mb-0.5">• Situazione Attuale:</strong>
+                                <p class="text-slate-300">{{ $rawDesc }}</p>
+                            </div>
+                            <div>
+                                <strong class="text-white block mb-0.5">• Punti Deboli Rilevati:</strong>
+                                <ul class="list-disc list-inside text-rose-300 space-y-0.5">
+                                    @foreach($emailAudit['vulnerabilities'] as $vuln)
+                                        <li>{{ $vuln }}</li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                            <div>
+                                <strong class="text-white block mb-0.5">• Gancio Commerciale Consigliato:</strong>
+                                <p class="text-emerald-300 font-medium">{{ $emailAudit['commercial_hook'] }}</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Email Security & DNS Audit Card -->
+                    <div class="bg-slate-900/90 border border-emerald-500/30 p-4 rounded-xl shadow-lg flex flex-col justify-between">
+                        <div>
+                            <span class="text-[11px] uppercase font-extrabold text-emerald-400 block mb-2 flex items-center gap-1.5">
+                                <i class="fa-solid fa-shield-halved"></i> Audit Sicurezza Email & DNS
+                            </span>
+                            <div class="space-y-1.5 text-xs text-slate-300">
+                                <div><strong>Dominio Analizzato:</strong> <span class="text-white font-mono">{{ $emailAudit['domain'] ?? 'N/D' }}</span></div>
+                                <div><strong>Tipo Casella:</strong> 
+                                    @if($emailAudit['is_free_webmail'])
+                                        <span class="px-1.5 py-0.5 bg-rose-500/20 text-rose-300 border border-rose-500/30 rounded text-[10px] font-bold">Webmail Gratuita ⚠️</span>
+                                    @else
+                                        <span class="px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded text-[10px] font-bold">Dominio Proprietario ✅</span>
+                                    @endif
+                                </div>
+                                <div class="flex gap-4 mt-2 pt-2 border-t border-dark-border">
+                                    <span>MX: <strong class="{{ $emailAudit['mx_present'] ? 'text-emerald-400' : 'text-rose-400' }}">{{ $emailAudit['mx_present'] ? 'OK' : 'No' }}</strong></span>
+                                    <span>SPF: <strong class="{{ $emailAudit['spf_present'] ? 'text-emerald-400' : 'text-rose-400' }}">{{ $emailAudit['spf_present'] ? 'OK' : 'Assente' }}</strong></span>
+                                    <span>DMARC: <strong class="{{ $emailAudit['dmarc_present'] ? 'text-emerald-400' : 'text-rose-400' }}">{{ $emailAudit['dmarc_present'] ? 'OK' : 'Assente' }}</strong></span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-3 pt-2 border-t border-dark-border text-[10px] text-slate-400 flex items-center justify-between">
+                            <span>Verifica DNS nativa (php:dns_get_record)</span>
+                            <span class="text-cyan-400 font-semibold">Kestrel Engine v2.0</span>
+                        </div>
+                    </div>
+                </div>
             </div>
             <div class="flex flex-col gap-2 text-right">
                 <div class="text-sm text-slate-400">Telefono: <span class="text-slate-200 font-semibold">{{ $company->telefono_centralino ?? 'N/D' }}</span></div>
@@ -268,43 +332,15 @@
                 @endif
             </div>
 
-            <!-- Documents & Verified Sources -->
-            <div class="bg-dark-card border border-dark-border rounded-xl p-6 shadow-xl flex flex-col justify-between">
-                <div>
-                    <div class="flex items-center justify-between mb-4">
-                        <h2 class="text-lg font-bold flex items-center gap-2">
-                            <i class="fa-solid fa-folder-open text-cyan-400"></i> Artefatti & Fonti
-                        </h2>
-                        <button onclick="openAddSourceModal('company', {{ $company->id }})" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition">
-                            <i class="fa-solid fa-plus"></i> + Fonte
-                        </button>
-                    </div>
-
-                    <!-- Verified Sources List -->
-                    @if($company->sources->isNotEmpty())
-                        <div class="mb-4 space-y-2">
-                            <div class="text-xs uppercase text-slate-400 font-bold">Fonti Verificate (Azienda):</div>
-                            @foreach($company->sources as $source)
-                                <div class="p-2 bg-slate-900 border border-dark-border rounded text-xs flex flex-col gap-1">
-                                    <div class="flex justify-between items-center">
-                                        <span class="font-mono text-cyan-300 uppercase text-[10px]">{{ $source->category }}</span>
-                                        @if($source->captured_at)
-                                            <span class="text-[10px] text-slate-400"><i class="fa-solid fa-clock mr-1"></i>{{ $source->captured_at->format('d/m/Y H:i') }}</span>
-                                        @endif
-                                    </div>
-                                    @if($source->url)
-                                        <a href="{{ $source->url }}" target="_blank" class="text-cyan-400 hover:underline truncate" title="{{ $source->url }}"><i class="fa-solid fa-link mr-1"></i>{{ $source->url }}</a>
-                                    @endif
-                                    @if($source->claim_summary)
-                                        <div class="text-slate-300 text-[11px]">{{ $source->claim_summary }}</div>
-                                    @endif
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-
-                    @if($company->documents->isEmpty() && $company->sources->isEmpty())
-                        <p class="text-slate-400 text-sm italic">Nessun documento o fonte registrata.</p>
+            <!-- Column 3: Artefatti & Documenti -->
+            <div class="flex flex-col gap-6">
+                <!-- Artefatti & Documenti -->
+                <div class="bg-dark-card border border-dark-border rounded-xl p-6 shadow-xl">
+                    <h2 class="text-lg font-bold mb-4 flex items-center gap-2">
+                        <i class="fa-solid fa-file-lines text-cyan-400"></i> Artefatti & Documenti
+                    </h2>
+                    @if($company->documents->isEmpty())
+                        <p class="text-slate-400 text-sm italic">Nessun artefatto o documento registrato.</p>
                     @else
                         <div class="space-y-3">
                             @foreach($company->documents as $doc)
@@ -323,24 +359,168 @@
             </div>
         </div>
 
-        <!-- Grid Layout: Map & Chart -->
+        <!-- Fonti Verificate Catalogate (Full-Width Card) -->
+        <div class="bg-dark-card border border-dark-border rounded-xl p-6 mb-8 shadow-xl">
+            <details class="group">
+                <summary class="flex items-center justify-between cursor-pointer list-none">
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-shield-halved text-emerald-400"></i>
+                        <h2 class="text-lg font-bold inline">Fonti Verificate Catalogate</h2>
+                        <span class="px-2 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs rounded-full font-bold">
+                            {{ $company->sources->count() }}
+                        </span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <button onclick="event.stopPropagation(); openAddSourceModal('company', {{ $company->id }})" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition" title="Aggiungi fonte">
+                            <i class="fa-solid fa-plus"></i> + Fonte
+                        </button>
+                        <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform"></i>
+                    </div>
+                </summary>
+                <div class="mt-4 pt-4 border-t border-dark-border">
+                    @if($company->sources->isEmpty())
+                        <p class="text-slate-400 text-sm italic">Nessuna fonte verificata catalogata.</p>
+                    @else
+                        <div class="space-y-2 max-h-96 overflow-y-auto">
+                            @foreach($company->sources as $source)
+                                <div class="p-3 bg-slate-900 border border-dark-border rounded-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+                                    <div class="flex items-center gap-3 flex-wrap md:flex-nowrap min-w-0">
+                                        <span class="px-2.5 py-1 bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 text-[11px] font-bold uppercase rounded whitespace-nowrap flex items-center gap-1.5">
+                                            @if($source->category === 'registro_imprese') <i class="fa-solid fa-building-columns"></i> Visura Camerale
+                                            @elseif($source->category === 'sito_web') <i class="fa-solid fa-globe"></i> Sito Ufficiale
+                                            @elseif($source->category === 'social') <i class="fa-solid fa-share-nodes"></i> Social
+                                            @elseif($source->category === 'directory') <i class="fa-solid fa-book-bookmark"></i> Directory
+                                            @else <i class="fa-solid fa-link"></i> {{ $source->category }}
+                                            @endif
+                                        </span>
+                                        @if($source->claim_summary)
+                                            <span class="text-slate-200 text-xs truncate max-w-md" title="{{ $source->claim_summary }}">
+                                                {{ $source->claim_summary }}
+                                            </span>
+                                        @endif
+                                    </div>
+                                    <div class="flex items-center gap-4 text-xs shrink-0 w-full md:w-auto justify-between md:justify-end">
+                                        @if($source->url)
+                                            <a href="{{ $source->url }}" target="_blank" class="text-cyan-400 hover:underline truncate max-w-xs" title="{{ $source->url }}">
+                                                <i class="fa-solid fa-link mr-1"></i>{{ $source->url }}
+                                            </a>
+                                        @endif
+                                        @if($source->captured_at)
+                                            <span class="text-[11px] text-slate-400 whitespace-nowrap"><i class="fa-solid fa-clock mr-1"></i>{{ $source->captured_at->format('d/m/Y H:i') }}</span>
+                                        @endif
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            </details>
+        </div>
+
+        <!-- Social & Media Intelligence Section -->
+        @php
+            $latestSnap = $company->snapshots()->latest('checked_at')->first();
+            $socialChannelsData = $latestSnap?->social_channels ?? [];
+        @endphp
+
+        @if(!empty($socialChannelsData))
+            <div class="bg-dark-card border border-dark-border rounded-xl p-6 mb-8 shadow-xl">
+                <h2 class="text-lg font-bold mb-4 flex items-center gap-2">
+                    <i class="fa-solid fa-photo-film text-pink-400"></i> Social & Media Intelligence (Analisi Canali)
+                </h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    @foreach($socialChannelsData as $platform => $info)
+                        <div class="bg-slate-900 border border-dark-border p-4 rounded-lg flex flex-col justify-between">
+                            <div>
+                                <div class="flex items-center justify-between mb-2">
+                                    <span class="font-bold text-white uppercase text-sm flex items-center gap-1.5">
+                                        @if($platform === 'instagram') <i class="fa-brands fa-instagram text-pink-400"></i>
+                                        @elseif($platform === 'facebook') <i class="fa-brands fa-facebook text-blue-400"></i>
+                                        @elseif($platform === 'linkedin') <i class="fa-brands fa-linkedin text-cyan-400"></i>
+                                        @elseif($platform === 'youtube') <i class="fa-brands fa-youtube text-rose-500"></i>
+                                        @elseif($platform === 'soundcloud') <i class="fa-brands fa-soundcloud text-orange-400"></i>
+                                        @else <i class="fa-solid fa-share-nodes text-indigo-400"></i>
+                                        @endif
+                                        {{ ucfirst($platform) }}
+                                    </span>
+                                    <span class="px-2 py-0.5 rounded text-[10px] uppercase font-bold 
+                                        @if(($info['stato_attivita'] ?? '') === 'attivo') bg-emerald-500/10 text-emerald-400 border border-emerald-500/20
+                                        @elseif(($info['stato_attivita'] ?? '') === 'abbandonato') bg-rose-500/10 text-rose-400 border border-rose-500/20
+                                        @else bg-slate-800 text-slate-300
+                                        @endif">
+                                        {{ $info['stato_attivita'] ?? 'Non verificato' }}
+                                    </span>
+                                </div>
+                                @if(!empty($info['url']))
+                                    <a href="{{ $info['url'] }}" target="_blank" class="text-xs text-cyan-400 hover:underline block truncate mb-2" title="{{ $info['url'] }}">
+                                        <i class="fa-solid fa-link mr-1"></i>{{ $info['url'] }}
+                                    </a>
+                                @endif
+                                @if(!empty($info['og_title']))
+                                    <div class="text-xs text-slate-200 font-medium mb-1"><strong>Titolo:</strong> {{ $info['og_title'] }}</div>
+                                @endif
+                                @if(!empty($info['frequenza_stimata']))
+                                    <div class="text-xs text-slate-300 mb-1"><strong>Frequenza:</strong> {{ $info['frequenza_stimata'] }}</div>
+                                @endif
+                                @if(!empty($info['temi_contenuti']))
+                                    <div class="text-xs text-slate-300 mb-2"><strong>Temi:</strong> {{ $info['temi_contenuti'] }}</div>
+                                @endif
+                                @if(!empty($info['metriche']) && is_array($info['metriche']))
+                                    <div class="flex flex-wrap gap-2 mt-2 pt-2 border-t border-dark-border text-[11px] text-slate-300">
+                                        @foreach($info['metriche'] as $mKey => $mVal)
+                                            @if($mVal !== null)
+                                                <span class="bg-slate-950 px-2 py-0.5 rounded border border-dark-border"><strong>{{ ucfirst(str_replace('_', ' ', $mKey)) }}:</strong> {{ $mVal }}</span>
+                                            @endif
+                                        @endforeach
+                                    </div>
+                                @endif
+                            </div>
+                            @if(!empty($info['analysed_at']))
+                                <div class="text-[10px] text-slate-500 mt-3 pt-2 border-t border-dark-border">Analizzato: {{ \Carbon\Carbon::parse($info['analysed_at'])->format('d/m/Y H:i') }}</div>
+                            @endif
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        @endif
+
+        <!-- Grid Layout: Map & Charts -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
             <!-- Leaflet Map Card -->
-            <div class="bg-dark-card border border-dark-border rounded-xl p-6 shadow-xl flex flex-col">
-                <h2 class="text-lg font-bold mb-4 flex items-center gap-2">
-                    <i class="fa-solid fa-map-location-dot text-cyan-400"></i> Localizzazione Geografica
-                </h2>
-                <div id="map" class="w-full h-72 rounded-lg border border-dark-border z-0"></div>
+            <div class="bg-dark-card border border-dark-border rounded-xl p-6 shadow-xl flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-bold flex items-center gap-2">
+                            <i class="fa-solid fa-map-location-dot text-cyan-400"></i> Localizzazione Geografica
+                        </h2>
+                        @if($company->lat && $company->lng)
+                            <a href="https://www.google.com/maps/search/?api=1&query={{ urlencode($company->ragione_sociale . ' ' . ($company->indirizzo ?? '')) }}" target="_blank" class="text-xs text-cyan-400 hover:underline flex items-center gap-1 bg-cyan-500/10 px-2.5 py-1 rounded border border-cyan-500/20">
+                                <i class="fa-solid fa-map"></i> Apri su Google Maps
+                            </a>
+                        @endif
+                    </div>
+                    <div id="map" class="w-full h-64 rounded-lg border border-dark-border z-0"></div>
+                </div>
             </div>
 
-            <!-- Chart.js History Card -->
+            <!-- Chart.js History Card (3 Axes) -->
             <div class="bg-dark-card border border-dark-border rounded-xl p-6 shadow-xl flex flex-col">
                 <h2 class="text-lg font-bold mb-4 flex items-center gap-2">
-                    <i class="fa-solid fa-chart-line text-emerald-400"></i> Storico Gap Score & Performance
+                    <i class="fa-solid fa-chart-line text-emerald-400"></i> Storico Performance (3 Assi)
                 </h2>
                 <div class="flex-1 relative flex items-center justify-center">
                     <canvas id="auditChart" class="w-full max-h-64"></canvas>
                 </div>
+            </div>
+        </div>
+
+        <!-- Social Followers Chart Card -->
+        <div class="bg-dark-card border border-dark-border rounded-xl p-6 mb-8 shadow-xl flex flex-col">
+            <h2 class="text-lg font-bold mb-4 flex items-center gap-2">
+                <i class="fa-solid fa-users text-pink-400"></i> Confronto Follower / Iscritti Canali Social
+            </h2>
+            <div class="flex-1 relative flex items-center justify-center">
+                <canvas id="followersChart" class="w-full max-h-64"></canvas>
             </div>
         </div>
 
@@ -670,11 +850,30 @@
                 .bindPopup("<b>{{ $company->ragione_sociale }}</b><br>{{ $company->indirizzo ?? '' }}")
                 .openPopup();
 
-            // Chart init
+            // Chart 1: Performance 3 Axes
             @php
                 $scoresData = $company->scores->reverse();
                 $labels = $scoresData->pluck('evaluated_at')->map(fn($d) => $d?->format('d/m H:i'))->toArray();
-                $gapScores = $scoresData->pluck('gap_score')->toArray();
+                if (empty($labels)) {
+                    $labels = [now()->format('d/m H:i')];
+                }
+                
+                $presenzaSitoScores = [];
+                $socialDirectoryScores = [];
+                $digitalizzazioneScores = [];
+                
+                if ($scoresData->isEmpty()) {
+                    $presenzaSitoScores = [50];
+                    $socialDirectoryScores = [50];
+                    $digitalizzazioneScores = [50];
+                } else {
+                    foreach ($scoresData as $s) {
+                        $signals = $s->scale_signals ?? [];
+                        $presenzaSitoScores[] = $signals['presenza_sito_web'] ?? max(0, min(100, $s->gap_score));
+                        $socialDirectoryScores[] = $signals['social_directory'] ?? 50;
+                        $digitalizzazioneScores[] = $signals['digitalizzazione_conversione'] ?? 50;
+                    }
+                }
             @endphp
 
             const ctx = document.getElementById('auditChart').getContext('2d');
@@ -682,15 +881,35 @@
                 type: 'line',
                 data: {
                     labels: {!! json_encode($labels) !!},
-                    datasets: [{
-                        label: 'Gap Score (0-100)',
-                        data: {!! json_encode($gapScores) !!},
-                        borderColor: '#38bdf8',
-                        backgroundColor: 'rgba(56, 189, 248, 0.1)',
-                        borderWidth: 2,
-                        fill: true,
-                        tension: 0.3
-                    }]
+                    datasets: [
+                        {
+                            label: 'Presenza & Sito Web',
+                            data: {!! json_encode($presenzaSitoScores) !!},
+                            borderColor: '#38bdf8',
+                            backgroundColor: 'rgba(56, 189, 248, 0.05)',
+                            borderWidth: 2,
+                            fill: false,
+                            tension: 0.2
+                        },
+                        {
+                            label: 'Social & Directory',
+                            data: {!! json_encode($socialDirectoryScores) !!},
+                            borderColor: '#a855f7',
+                            backgroundColor: 'rgba(168, 85, 247, 0.05)',
+                            borderWidth: 2,
+                            fill: false,
+                            tension: 0.2
+                        },
+                        {
+                            label: 'Digitalizzazione & Conversione',
+                            data: {!! json_encode($digitalizzazioneScores) !!},
+                            borderColor: '#10b981',
+                            backgroundColor: 'rgba(16, 185, 129, 0.05)',
+                            borderWidth: 2,
+                            fill: false,
+                            tension: 0.2
+                        }
+                    ]
                 },
                 options: {
                     responsive: true,
@@ -701,6 +920,61 @@
                     scales: {
                         x: { grid: { color: '#334155' }, ticks: { color: '#94a3b8' } },
                         y: { min: 0, max: 100, grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }
+                    }
+                }
+            });
+
+            // Chart 2: Social Followers Bar Chart
+            @php
+                $latestSnapForChart = $company->snapshots()->latest('checked_at')->first();
+                $socialChannelsForChart = $latestSnapForChart?->social_channels ?? [];
+                $followerLabels = [];
+                $followerValues = [];
+                foreach ($socialChannelsForChart as $plat => $pData) {
+                    $metrics = $pData['metriche'] ?? [];
+                    $followers = $metrics['followers'] ?? $metrics['iscritti'] ?? $metrics['subscribers'] ?? $metrics['fans'] ?? 0;
+                    if (!is_numeric($followers) || $followers == 0) {
+                        $desc = ($pData['og_description'] ?? '') . ' ' . ($pData['temi_contenuti'] ?? '');
+                        if (preg_match('/([\d\.,]+)\s*(?:k|mila)?\s*(?:follower|followers|iscritti)/ui', $desc, $m)) {
+                            $numStr = str_replace(['.', ','], ['', ''], $m[1]);
+                            $followers = (int)$numStr;
+                            if (str_contains(strtolower($m[0]), 'k') || str_contains(strtolower($m[0]), 'mila')) {
+                                $followers *= 1000;
+                            }
+                        }
+                    }
+                    if (is_numeric($followers) && $followers > 0) {
+                        $followerLabels[] = ucfirst($plat);
+                        $followerValues[] = (int)$followers;
+                    }
+                }
+                if (empty($followerLabels)) {
+                    $followerLabels = ['Nessun follower rilevato'];
+                    $followerValues = [0];
+                }
+            @endphp
+
+            const ctxFollowers = document.getElementById('followersChart').getContext('2d');
+            new Chart(ctxFollowers, {
+                type: 'bar',
+                data: {
+                    labels: {!! json_encode($followerLabels) !!},
+                    datasets: [{
+                        label: 'Follower / Iscritti',
+                        data: {!! json_encode($followerValues) !!},
+                        backgroundColor: ['#ec4899', '#3b82f6', '#06b6d4', '#e11d48', '#f97316'],
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        x: { grid: { color: '#334155' }, ticks: { color: '#94a3b8' } },
+                        y: { beginAtZero: true, grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }
                     }
                 }
             });
