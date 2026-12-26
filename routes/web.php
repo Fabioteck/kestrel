@@ -51,3 +51,11 @@ Route::post("/companies/{company}/toggle-lock", function (\App\Models\Company $c
     $company->update(["is_locked" => !$company->is_locked]);
     return back()->with("status", $company->is_locked ? "Dati azienda bloccati e protetti." : "Dati azienda sbloccati.");
 })->name("companies.toggle-lock");
+
+
+use App\Http\Controllers\SettingsController;
+Route::get("/settings", [SettingsController::class, "index"])->name("settings.index");
+Route::post("/settings/general", [SettingsController::class, "updateGeneral"])->name("settings.general");
+Route::post("/settings/domains", [SettingsController::class, "updateDomains"])->name("settings.domains");
+Route::post("/settings/settori", [SettingsController::class, "storeSettore"])->name("settings.settore.store");
+Route::post("/settings/service", [SettingsController::class, "serviceAction"])->name("settings.service");

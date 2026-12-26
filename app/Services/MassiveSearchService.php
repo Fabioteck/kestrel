@@ -61,13 +61,13 @@ class MassiveSearchService
         // Step 2: Try OverpassDiscoveryService as primary discovery source
         $extractedCompanies = app(\App\Services\OverpassDiscoveryService::class)->discover($settore, $zona, $limite, $prompt);
 
-        // Step 3: Fallback to Yahoo Search + Ollama extraction if Overpass returns empty
-        if (empty($extractedCompanies)) {
+        // Step 3: Integra da Yahoo Search + Ollama se Overpass restituisce meno di $limite aziende
+        if (count($extractedCompanies) < $limite) {
             Log::info('KESTREL MassiveSearchService Overpass returned empty, falling back to Yahoo Web Search', ['settore' => $settore, 'zona' => $zona]);
 
             $searchQueries = [
-                "{$settore} {$zona}",
-                "{$settore} {$zona} paginegialle",
+                "{$prompt}",
+                "{$prompt} paginegialle",
             ];
 
             $scrapedSnippets = [];
@@ -79,7 +79,7 @@ class MassiveSearchService
 
             // Apply anti-blog / anti-listicle filter in PHP on snippets/URLs
             $filteredSnippets = [];
-            $blacklistedKeywords = ['blog', 'classifica', 'top ', 'migliori ', 'recensioni', 'news', 'articolo', 'guida', 'forum'];
+            $blacklistedKeywords = ['wikipedia.org', 'amazon.it', 'ebay.it', 'subito.it', 'immobiliare.it'];
             
             foreach ($scrapedSnippets as $snippet) {
                 $lower = strtolower($snippet);
@@ -96,7 +96,8 @@ class MassiveSearchService
             }
 
             if (!empty($filteredSnippets)) {
-                $extractedCompanies = $this->extractCompaniesFromSnippets(implode("\n\n", $filteredSnippets), $settore, $zona, $limite);
+                $webCompanies = $this->extractCompaniesFromSnippets(implode("\n\n", $filteredSnippets), $settore, $zona, $limite - count($extractedCompanies));
+                $extractedCompanies = array_merge($extractedCompanies, $webCompanies);
             }
         }
 
@@ -104,8 +105,11 @@ class MassiveSearchService
 
         foreach ($extractedCompanies as $item) {
             $ragioneSociale = trim($item['ragione_sociale'] ?? '');
-            if (!$ragioneSociale || strtolower($ragioneSociale) === 'null') {
+            if (!$ragioneSociale || preg_match('/^(nome\s*azienda|azienda(\s+srl)?|esempio|sample|test|null|n\/a|sconosciut)/iu', $ragioneSociale)) {
                 continue;
+            }
+            if (isset($item['forma_giuridica']) && str_contains((string)$item['forma_giuridica'], '|')) {
+                $item['forma_giuridica'] = null;
             }
 
             // Robust Deduplication: check normalized ragione sociale, p_iva, or sito web domain
@@ -148,7 +152,7 @@ class MassiveSearchService
                 'p_iva' => $pIva,
                 'settore' => $settoreVal,
                 'nicchia_merceologica' => $nicchia,
-                'ateco' => 'VERIFICATO',
+                'ateco' => null,
                 'intestatario' => $referente,
                 'indirizzo' => $indirizzoComp,
                 'telefono_centralino' => $telefono,
@@ -175,7 +179,7 @@ class MassiveSearchService
             }
 
             // Dispatch EnrichEntityJob on Redis queue
-            EnrichEntityJob::dispatch($company, false);
+            EnrichEntityJob::dispatch($company, true);
 
             $createdCompanies[] = $company;
 
@@ -245,13 +249,19 @@ SYS;
 
                 $validUrls = [];
                 foreach ($urls as $i => $url) {
-                    if (str_contains($url, 'yahoo.com') || str_contains($url, 'bing.com') || str_contains($url, 'microsoft.com') || str_contains($url, 'r.search.yahoo.com')) {
+                    if (str_contains($url, 'search.yahoo.com') && preg_match('/\/RU=([^\/]+)/', $url, $ruM)) {
+                        $url = urldecode($ruM[1]);
+                    }
+                    if (str_contains($url, 'yahoo.com') || str_contains($url, 'bing.com') || str_contains($url, 'microsoft.com') || str_contains($url, 'google.com')) {
+                        continue;
+                    }
+                    if (!filter_var($url, FILTER_VALIDATE_URL) || in_array($url, $validUrls, true)) {
                         continue;
                     }
                     $cleanAnchor = trim(strip_tags($anchors[$i] ?? ''));
                     $snippets[] = "URL: {$url}\nAnchor/Snippet: {$cleanAnchor}";
                     $validUrls[] = $url;
-                    if (count($validUrls) >= 2) {
+                    if (count($validUrls) >= 4) {
                         break;
                     }
                 }
@@ -264,10 +274,10 @@ SYS;
                             ->get($url);
                         if ($pageResp->successful()) {
                             $pageHtml = $pageResp->body();
-                            $pageHtml = preg_replace('/<(script|style)\b[^>]*>(.*?)<\/\(script|style\)>/is', '', $pageHtml);
+                            $pageHtml = preg_replace('/<(script|style|nav|header|footer|aside|svg|noscript)\b[^>]*>.*?<\/\1>/is', ' ', $pageHtml);
                             $text = trim(strip_tags($pageHtml));
                             $text = preg_replace('/\s+/', ' ', $text);
-                            $snippets[] = "URL: {$url}\nHTML Content: " . substr($text, 0, 3000);
+                            $snippets[] = "URL: {$url}\nHTML Content: " . mb_substr($text, 0, 4500);
                         }
                     } catch (\Throwable $e2) {
                         // ignore page fetch error
@@ -287,20 +297,21 @@ Sei un estrattore di dati commerciali B2B rigoroso. Analizza gli snippet web for
 REGOLE RIGOROSE:
 1. SCARTA tassativamente qualsiasi articolo di blog, rassegna stampa, guida, forum o classifica (es. "I migliori 10...", "Top 5...", "Le 10 aziende top...").
 2. Estrai ESCLUSIVAMENTE singole aziende, negozi, studi o attività commerciali reali con sede fisica o operativa.
-3. Se un link o uno snippet appartiene a una directory elenco (es. PagineGialle, TripAdvisor, Virgilio, Yelp), estrai i nomi delle singole aziende menzionate al suo interno, mai la directory stessa.
+3. Se un link o uno snippet appartiene a una directory elenco, estrai SOLO le aziende che appartengono esattamente al settore '{$settore}' e hanno sede nel comune di '{$zona}' (SCARTA tassativamente altri settori come macellerie/officine se cerchi bar, e SCARTA altri comuni diversi da '{$zona}').
+4. Non usare MAI nomi fittizi o di esempio come 'Nome Azienda'.
 Restituisci un JSON array rigoroso con massimo {$limite} elementi:
 [
   {
-    "ragione_sociale": "Nome Azienda",
-    "forma_giuridica": "SRL|SNC|SAS|SPA|Ditta Individuale|Altro|null",
+    "ragione_sociale": "<nome reale dell'attività estratto dal testo, MAI 'Nome Azienda'>",
+    "forma_giuridica": null,
     "p_iva": null,
     "settore": "{$settore}",
-    "nicchia_merceologica": "...",
+    "nicchia_merceologica": null,
     "comune": "{$zona}",
-    "telefono": "...",
-    "email": "...",
-    "sito_web": "...",
-    "referente": "..."
+    "telefono": null,
+    "email": null,
+    "sito_web": null,
+    "referente": null
   }
 ]
 SYS;
@@ -310,7 +321,7 @@ SYS;
                 'model' => $this->model,
                 'messages' => [
                     ['role' => 'system', 'content' => $systemPrompt],
-                    ['role' => 'user', 'content' => "Testo e snippet web raccolti:\n" . substr($snippetsText, 0, 12000)],
+                    ['role' => 'user', 'content' => "Testo e snippet web raccolti:\n" . mb_substr($snippetsText, 0, 6000)],
                 ],
                 'format' => 'json',
                 'options' => ['temperature' => 0],
@@ -321,7 +332,7 @@ SYS;
                 $content = $response->json('message.content');
                 $decoded = json_decode($content, true);
                 if (is_array($decoded)) {
-                    return isset($decoded[0]) ? $decoded : ($decoded['companies'] ?? []);
+                    if (isset($decoded[0])) return $decoded; foreach ($decoded as $v) { if (is_array($v)) return $v; } return [];
                 }
             }
         } catch (\Throwable $e) {

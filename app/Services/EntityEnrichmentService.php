@@ -43,7 +43,7 @@ class EntityEnrichmentService
         $sec = $sector ?? 'business';
 
         $searchQueries = [
-            "{$name} {$loc}",
+            (str_word_count($name) <= 2 && $sec !== "business") ? "\"{$name}\" {$sec} {$loc}" : "{$name} {$loc}",
             "{$name} {$loc} (ufficiocamerale OR informazione-aziende OR \"partita iva\" OR \"pec\")",
             "{$name} {$loc} (tripadvisor OR booking OR paginegialle OR instagram OR facebook)"
         ];
@@ -231,8 +231,21 @@ class EntityEnrichmentService
                     $dirHtml = $dirResp->body();
                     $dirCleanText = $this->cleanHtmlToText($dirHtml);
                     if (strlen($dirCleanText) > 80) {
-                        array_unshift($scrapedTexts, "Pagina Web Pertinente ({$url}):\n" . mb_substr($dirCleanText, 0, 3500));
-                        $fetchedPages++;
+                        if ($this->isGeographicallyRelevant($dirCleanText, $loc)) {
+                            array_unshift($scrapedTexts, "Pagina Web Pertinente ({$url}):\n" . mb_substr($dirCleanText, 0, 3500));
+                            $fetchedPages++;
+                        } else {
+                            Log::info('KESTREL EntityEnrichmentService: Scartato URL per omonimia fuori provincia', ['url' => $url, 'target_loc' => $loc]);
+                            $badHost = parse_url($url, PHP_URL_HOST);
+                            if ($badHost) {
+                                foreach (array_keys($visitedUrls) as $vu) {
+                                    if (parse_url($vu, PHP_URL_HOST) === $badHost) {
+                                        unset($visitedUrls[$vu]);
+                                    }
+                                }
+                            }
+                            unset($visitedUrls[$url]);
+                        }
                     }
                 }
             } catch (\Throwable $e) {
@@ -532,7 +545,10 @@ class EntityEnrichmentService
         $junkFragments = ['/sharer', '/share', '/intent', '/explore', '/login', '/signup', '/auth', '/help', '/support', '/about', '/contact', 'tr.php', 'sharer.php'];
 
         foreach ($allHrefs as $url) {
-            $norm = rtrim($url, '/');
+            if (str_contains($url, 'https://yahoo.com') && preg_match('/\/RU=([^\/]+)/', $url, $ruM)) {
+                $url = urldecode($ruM[1]);
+            }
+            $norm = rtrim(strtok($url, '?') ?: $url, '/');
             $lower = strtolower($norm);
 
             $isJunk = false;
@@ -552,15 +568,15 @@ class EntityEnrichmentService
                 $socialProfiles['linkedin'] = $norm;
             } elseif (str_contains($lower, 'tiktok.com/') && !$socialProfiles['tiktok']) {
                 $socialProfiles['tiktok'] = $norm;
-            } elseif ((str_contains($lower, 'youtube.com/') || str_contains($lower, 'youtu.be/')) && !$socialProfiles['youtube']) {
+            } elseif ((((str_contains($lower, 'youtube.com/') && (!str_contains($lower, '/watch') || str_contains($lower, 'v='))) || str_contains($lower, 'youtu.be/'))) && !$socialProfiles['youtube']) {
                 $socialProfiles['youtube'] = $norm;
             } elseif (str_contains($lower, 'soundcloud.com/') && !$socialProfiles['soundcloud']) {
                 $socialProfiles['soundcloud'] = $norm;
-            } elseif (str_contains($lower, 'tripadvisor.') && !str_contains($lower, 'tourism-') && !str_contains($lower, 'https://yahoo.com') && !$socialProfiles['tripadvisor']) {
+            } elseif ((str_contains($lower, 'tripadvisor.') && !preg_match('/(gallipoli|alghero|tropea|tagliamento|milano|roma|napoli|torino|firenze|bologna)/i', $lower)) && !str_contains($lower, 'tourism-') && !str_contains($lower, '/restaurants-g') && !str_contains($lower, 'https://yahoo.com') && !$socialProfiles['tripadvisor']) {
                 $socialProfiles['tripadvisor'] = $norm;
-            } elseif (str_contains($lower, 'booking.com/') && !$socialProfiles['booking']) {
+            } elseif (str_contains($lower, 'booking.com/') && !str_contains($lower, '/city/') && !str_contains($lower, '/searchresults') && !$socialProfiles['booking']) {
                 $socialProfiles['booking'] = $norm;
-            } elseif (str_contains($lower, 'paginegialle.it/') && !str_ends_with($lower, '.htm') && !$socialProfiles['pagine_gialle']) {
+            } elseif (str_contains($lower, 'paginegialle.it/') && !str_ends_with($lower, '.htm') && !str_contains($lower, '/provincia.html') && !$socialProfiles['pagine_gialle']) {
                 $socialProfiles['pagine_gialle'] = $norm;
             } elseif ((str_contains($lower, 'google.com/maps') || str_contains($lower, 'goo.gl/maps') || str_contains($lower, 'business.google')) && !$socialProfiles['google_business']) {
                 $socialProfiles['google_business'] = $norm;
@@ -583,7 +599,11 @@ class EntityEnrichmentService
         if (empty($address)) return null;
         $normalizedAddress = $this->normalizeAddress($address);
         
-        $queries = [$normalizedAddress];
+        $queries = [];
+        if (!preg_match('/\b\d{5}\b/', $normalizedAddress) && !preg_match('/\b(rovigo|adria|porto tolle|porto viro|taglio di po|lendinara|badia polesine|occhobello|veneto)\b/ui', $normalizedAddress)) {
+            $queries[] = "{$normalizedAddress}, Provincia di Rovigo, Italia";
+        }
+        $queries[] = $normalizedAddress;
         if (preg_match('/\d+/', $normalizedAddress)) {
             $noNumber = preg_replace('/\s+\d+[\w\/]*\b/', '', $normalizedAddress);
             if ($noNumber !== $normalizedAddress) {
@@ -633,7 +653,7 @@ class EntityEnrichmentService
         if (str_contains($lower, 'instagram.com')) return 'Instagram';
         if (str_contains($lower, 'youtube.com') || str_contains($lower, 'youtu.be')) return 'YouTube';
         if (str_contains($lower, 'soundcloud.com')) return 'SoundCloud';
-        if (str_contains($lower, 'tripadvisor.')) return 'TripAdvisor';
+        if ((str_contains($lower, 'tripadvisor.') && !preg_match('/(gallipoli|alghero|tropea|tagliamento|milano|roma|napoli|torino|firenze|bologna)/i', $lower))) return 'TripAdvisor';
         if (str_contains($lower, 'booking.com')) return 'Booking';
         if (str_contains($lower, 'paginegialle.it')) return 'Pagine Gialle';
         if (str_contains($lower, 'ufficiocamerale.it')) return 'Ufficio Camerale';
@@ -782,10 +802,19 @@ SYS;
         $socialProfiles = $deterministic['social_and_directories'];
         $sitoWeb = $company->sito_web;
         if (!$sitoWeb) {
+            $locTarget = $this->extractItalianComune($location);
             foreach (array_keys($visitedUrls) as $candUrl) {
-                if (!preg_match('/(registroimprese|ufficiocamerale|reportaziende|fatturatoitalia|icribis|visura\.pro|visura\.it|aziende\.it|giustizia\.it|gov\.it|uservoice|rovigo\.news|magazine|bellezza|mondadori|goodreads|amazon|feltrinelli|ibs|libreria|hoepli|paginegialle|cylex|restaurantguru|beverfood|foodbevg|top-rated|tripadvisor|booking|facebook|instagram|youtube|youtu\.be|linkedin|tiktok|yahoo|google|bing|duckduckgo|wikipedia|paginebianche|kompass|europages)/i', $candUrl)) {
-                    $sitoWeb = $candUrl;
-                    break;
+                if ($this->isDirectoryOrAggregator($candUrl)) {
+                    continue;
+                }
+                // Verifica rapida che la pagina non appartenga a un omonimo di un'altra città
+                $candHtml = $this->scrapeUrl($candUrl);
+                if ($candHtml) {
+                    $candTxt = $this->cleanHtmlToText($candHtml);
+                    if (str_word_count($candTxt) >= 35 && $this->isGeographicallyRelevant($candTxt, $locTarget)) {
+                        $sitoWeb = $candUrl;
+                        break;
+                    }
                 }
             }
         }
@@ -802,7 +831,16 @@ SYS;
         if (!$company->p_iva && $pIva) { $updateData['p_iva'] = $pIva; $found['p_iva'] = $pIva; }
         if (!$company->pec && $pec) { $updateData['pec'] = $pec; $found['pec'] = $pec; }
         if (!$company->email_generica && $email) { $updateData['email_generica'] = $email; $found['email_generica'] = $email; }
-        if (!$company->telefono_centralino && $tel) { $updateData['telefono_centralino'] = $tel; $found['telefono_centralino'] = $tel; }
+        if (!$company->telefono_centralino && $tel && preg_replace('/\D/', '', $tel) !== $pIva && strlen(preg_replace('/\D/', '', $tel)) >= 8 && strlen(preg_replace('/\D/', '', $tel)) <= 11 && (function() use ($tel, $location) {
+    $cleanT = preg_replace('/^(\+39|0039|\D)/', '', $tel);
+    if (preg_match('/^3\d{8,9}$/', $cleanT)) return true;
+    $cInfo = app(\App\Services\ItalianReferenceService::class)->resolveComune((string)$location);
+    $prefs = $cInfo['prefissi'] ?? ['0425', '0426'];
+    foreach ($prefs as $p) {
+        if (str_starts_with($cleanT, $p)) return true;
+    }
+    return false;
+})() && !preg_match('/^0[01]\d{9}$/', preg_replace('/\D/', '', $tel))) { $updateData['telefono_centralino'] = $tel; $found['telefono_centralino'] = $tel; }
 
         $targetAddress = $indirizzoCivico ?? $deterministic['address'] ?? $company->indirizzo;
         if ($targetAddress && (!$company->indirizzo || ($indirizzoCivico && $company->indirizzo !== $indirizzoCivico) || empty($company->lat) || empty($company->lng))) {
@@ -857,7 +895,7 @@ SYS;
         }
         $combinedForDm = $vatRegistry['text'] . "\n" . $realText;
         $dm = $vatRegistry['owner'] ?? $this->extractDecisionMaker($company, $cleanName, $comune, $combinedForDm, $sitoWeb);
-        if ($dm) {
+        if ($dm && !preg_match("/(mario rossi|luca rossi|nome cognome|oscar wilde|corso\s+|via\s+|viale\s+|piazza\s+|largo\s+|vicolo\s+|strada\s+|mazzini|garibaldi|cavour|matteotti|example\.com|123\s*4567|333-444-5555)/i", json_encode($dm))) {
             $contact = Contact::firstOrCreate(
                 ['nome' => $dm['nome'], 'cognome' => $dm['cognome']],
                 [
@@ -1086,5 +1124,45 @@ SYS;
         if (!is_scalar($val)) return null;
         $s = trim((string) $val);
         return ($s === '' || strtolower($s) === 'null') ? null : $s;
+    }
+
+    protected function isDirectoryOrAggregator(string $url): bool
+    {
+        return (bool) preg_match('/(registroimprese|ufficiocamerale|reportaziende|fatturatoitalia|icribis|visura\.pro|visura\.it|aziende\.it|giustizia\.it|gov\.it|uservoice|rovigo\.news|ilgazzettino|ilrestodelcarlino|rovigooggi|polesine24|magazine|bellezza|mondadori|goodreads|amazon|feltrinelli|ibs|libreria|hoepli|paginegialle|cylex|restaurantguru|beverfood|foodbevg|top-rated|tripadvisor|booking|facebook|instagram|youtube|youtu\.be|linkedin|tiktok|yahoo|google|bing|duckduckgo|wikipedia|paginebianche|kompass|europages|thefork|klook|opentable|quandoo|resy|justeat|glovo|deliveroo|ubereats|leggimenu|sluurpy|virgilio|tuttocitta|misterimprese|elencoaziende|yelp|foursquare|groupon|airbnb|expedia|trivago|trustpilot|prontopro|houzz|subito\.it|immobiliare\.it|idealista\.it|veneto\.info|iristorante\.it|reteimprese\.it|wherevi\.com|wheree\.com|coobiz\.it|cylex|hotfrog|openalacarte\.com|amministrazionicomunali\.it|localmint|infobel|pagineazzurre|trova-aperto|nicelocal|cybo\.com|infobel|dnb\.com|zoominfo|opencorporates)/i', $url);
+    }
+
+    protected function isGeographicallyRelevant(string $pageText, string $targetLocation): bool
+    {
+        $low = mb_strtolower($pageText);
+        $target = mb_strtolower(trim($targetLocation));
+
+        // Scarta subito articoli di cronaca/politica/tribunale
+        if (preg_match('/\b(tribunale di adria|consiglio comunale|giunta regionale|cronaca di rovigo|ultime notizie|redazione)\b/ui', $low)) {
+            return false;
+        }
+
+        // Scarta subito se menziona esplicitamente altre province/città italiane
+        if (preg_match('/\b(35\d{3}|30\d{3}|37\d{3}|36\d{3}|31\d{3}|32\d{3}|44\d{3})\b/', $low) || preg_match('/\(\s*(PD|VE|VR|VI|TV|BL|FE)\s*\)/', $pageText)) {
+            if (!preg_match('/\b45\d{3}\b/', $low) && !preg_match('/\(\s*RO\s*\)/', $pageText)) {
+                return false;
+            }
+        }
+        $otherCities = ['torino', 'milano', 'brescia', 'darfo boario', 'valle camonica', 'roma', 'napoli', 'bologna', 'firenze', 'genova', 'palermo', 'bari', 'catania', 'verona', 'vicenza', 'treviso', 'belluno', 'bergamo', 'como', 'varese', 'belforte', 'monza', 'modena', 'parma', 'reggio emilia', 'rimini', 'trieste', 'udine', 'trento', 'bolzano'];
+        foreach ($otherCities as $city) {
+            if (str_contains($low, $city)) {
+                return false;
+            }
+        }
+
+        // Deve comparire esplicitamente il comune target, Rovigo/Polesine o un CAP 45xxx
+        if (($target !== '' && str_contains($low, $target))
+            || str_contains($low, 'rovigo')
+            || str_contains($low, 'polesine')
+            || preg_match('/\b45\d{3}\b/', $low)
+            || preg_match('/\(\s*ro\s*\)/i', $pageText)) {
+            return true;
+        }
+
+        return false;
     }
 }

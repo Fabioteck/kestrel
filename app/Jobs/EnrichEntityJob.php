@@ -168,7 +168,7 @@ class EnrichEntityJob implements ShouldQueue
             }
         }
 
-        $token = config('services.telegram.bot_token', env('TELEGRAM_BOT_TOKEN'));
+        $token = config('services.telegram.bot_token', env('TELEGRAM_BOT_TOKEN', env('TELEGRAM_TOKEN')));
         $chatId = config('services.telegram.chat_id', env('TELEGRAM_CHAT_ID'));
 
         if (!$this->notifyTelegram || !$token || !$chatId) {
@@ -234,7 +234,16 @@ class EnrichEntityJob implements ShouldQueue
         }
 
         try {
-            $url = sprintf('https://%s/bot%s/sendMessage', 'api.telegram.org', $token);
+            try {
+            $remaining = \Illuminate\Support\Facades\Queue::size('default');
+            $doneCount = (int) \Illuminate\Support\Facades\Cache::get('kestrel:stats:jobs_completed', 0) + 1;
+            $msg .= "\n📊 Coda Redis: {$remaining} rimanenti | Completati: {$doneCount}";
+            if ($remaining === 0) {
+                $msg .= "\n🏁 Tutti i job in coda sono terminati!";
+            }
+        } catch (\Throwable $e) {
+        }
+        $url = sprintf('https://%s/bot%s/sendMessage', 'api.telegram.org', $token);
             $response = Http::timeout(15)->post($url, [
                 'chat_id' => $chatId,
                 'text' => $msg,

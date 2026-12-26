@@ -128,7 +128,7 @@ class DashboardController extends Controller
             ]);
         }
 
-        RunCompanyAuditJob::dispatch($company);
+        \App\Jobs\EnrichEntityJob::dispatch($company, true);
 
         return redirect()->route('dashboard')->with('success', "Scheda '{$company->ragione_sociale}' verificata e inviata all'Audit Runner!");
     }
@@ -316,12 +316,23 @@ class DashboardController extends Controller
             return back()->with('last_search_mode', $searchMode)->with('error', 'Nessuna risposta da Ollama su M1.');
         }
 
-        $companyName = $parsed['ragione_sociale'] ?? null;
+        $companyName = trim((string)($parsed['ragione_sociale'] ?? ''));
+        $isFakeName = ($companyName === '' || preg_match('/^(null|nome\s*azienda|azienda(\s+srl)?|esempio|test|n\/a)$/iu', $companyName));
 
-        if (!$companyName || strtolower($companyName) === 'null' || trim($companyName) === '') {
+        if ($isFakeName) {
+            $searchLimit = in_array((int)$request->input('search_limit', 5), [3, 5, 10], true) ? (int)$request->input('search_limit', 5) : 5;
+            ExecuteMassiveSearchJob::dispatch($prompt, $searchLimit);
             return back()
-                ->with('last_search_mode', $searchMode)
-                ->with('info', '⚠️ Ollama non ha rilevato una ragione sociale valida per l\'inserimento singolo. Se intendevi cercare più aziende, seleziona "Ricerca Massiva Web" o usa termini come "ristoranti a Rovigo". (JSON: ' . json_encode($parsed) . ')');
+                ->with('last_search_mode', 'massive')
+                ->with('success', "🔄 '{$prompt}' è una ricerca per categoria: avviata automaticamente la Ricerca Massiva ({$searchLimit} risultati) su Redis!");
+        }
+
+        // Pulisci eventuali residui di esempio dagli altri campi
+        foreach (['forma_giuridica', 'p_iva', 'settore', 'nicchia_merceologica', 'comune', 'sito_web', 'referente'] as $k) {
+            $v = trim((string)($parsed[$k] ?? ''));
+            if ($v === '' || strtolower($v) === 'null' || preg_match('/(nome\s*cognome|luca\s*verdi|macro\s*settore|cosa\s*produce|http:\/\/\.\.\.|srl\/snc)/iu', $v)) {
+                $parsed[$k] = null;
+            }
         }
 
         $riassunto = $prompt;
@@ -336,7 +347,7 @@ class DashboardController extends Controller
             'p_iva' => ($parsed['p_iva'] ?? null) !== 'null' ? ($parsed['p_iva'] ?? null) : null,
             'settore' => ($parsed['settore'] ?? null) !== 'null' ? ($parsed['settore'] ?? null) : null,
             'nicchia_merceologica' => ($parsed['nicchia_merceologica'] ?? null) !== 'null' ? ($parsed['nicchia_merceologica'] ?? null) : null,
-            'ateco' => 'VERIFICATO',
+            'ateco' => null,
             'intestatario' => ($parsed['referente'] ?? null) !== 'null' ? ($parsed['referente'] ?? null) : null,
             'indirizzo' => ($parsed['comune'] ?? null) !== 'null' ? ($parsed['comune'] ?? 'Rovigo') : 'Rovigo',
             'sito_web' => $sitoWeb,
@@ -358,7 +369,7 @@ class DashboardController extends Controller
             ]);
         }
 
-        RunCompanyAuditJob::dispatch($company);
+        \App\Jobs\EnrichEntityJob::dispatch($company, true);
 
         return back()->with('last_search_mode', $searchMode)->with('success', "Azienda '{$companyName}' creata e audit avviato su coda Redis!");
     }

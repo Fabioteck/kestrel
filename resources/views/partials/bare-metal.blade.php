@@ -10,7 +10,7 @@
                 <span id="bm-led-macbook_m1" class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>
                 <span>MacBook-M1 (AI)</span>
             </button>
-            <button type="button" onclick="switchBmNode('nas_storage')" id="bm-tab-nas_storage" class="px-2.5 py-1 rounded-lg font-semibold transition flex items-center space-x-1.5 text-lime-100 hover:bg-lime-400/20">
+            <button type="button" onclick="switchBmNode('nas_storage')" id="bm-tab-nas_storage" class="hidden px-2.5 py-1 rounded-lg font-semibold transition flex items-center space-x-1.5 text-lime-100 hover:bg-lime-400/20">
                 <span id="bm-led-nas_storage" class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>
                 <span>NAS-Storage (Linux)</span>
             </button>
@@ -188,6 +188,11 @@ async function pollLiveBareMetal() {
             const led = document.getElementById('bm-led-' + nid);
             const active = bmCache.external && bmCache.external[nid];
             if (led) led.className = "w-2 h-2 rounded-full inline-block " + (active ? "bg-emerald-400" : "bg-slate-400");
+            if (nid === "nas_storage") {
+                const tabBtn = document.getElementById("bm-tab-nas_storage");
+                if (tabBtn) tabBtn.classList.toggle("hidden", !active);
+                if (!active && currentBmNode === "nas_storage") switchBmNode("rpi4_4gb");
+            }
         });
         renderBmNode();
     } catch (e) {}

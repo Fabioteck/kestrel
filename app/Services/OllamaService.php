@@ -24,11 +24,15 @@ class OllamaService
     public function parseCommand(string $prompt): array
     {
         $systemPrompt = <<<SYS
-Estrai i dati dal messaggio e rispondi SOLO con questo esatto schema JSON in minuscolo:
-{"action":"create","ragione_sociale":"Nome Azienda","forma_giuridica":"SRL/SNC/Ditta Individuale/null","p_iva":"null","settore":"Macro settore","nicchia_merceologica":"Cosa produce o vende","comune":"Citta","sito_web":"http://...","referente":"Nome Cognome"}
+Estrai i dati dal messaggio e rispondi SOLO con un JSON in minuscolo.
+REGOLE TASSATIVE:
+1. Se il messaggio indica SOLO una categoria generica senza il nome proprio di una specifica azienda (es. "veterinario a rovigo", "bar ad adria", "gommisti"), imposta "ragione_sociale": null.
+2. Non usare MAI valori fittizi o segnaposto (MAI "Nome Azienda", "Nome Cognome", "http://...", "Macro settore"). Usa null per ogni campo non presente nel messaggio.
+Schema JSON:
+{"action":"create","ragione_sociale":null,"forma_giuridica":null,"p_iva":null,"settore":null,"nicchia_merceologica":null,"comune":null,"sito_web":null,"referente":null}
 
-Esempio input: "Aggiungi Plastica Veneta SRL a Rovigo, produce vasi da fiori, referente Luca Verdi, sito http://plasticaveneta.it"
-Esempio output: {"action":"create","ragione_sociale":"Plastica Veneta","forma_giuridica":"SRL","p_iva":null,"settore":"Materiali Plastici","nicchia_merceologica":"Produzione vasi da fiori","comune":"Rovigo","sito_web":"http://plasticaveneta.it","referente":"Luca Verdi"}
+Esempio input: "Aggiungi Plastica Veneta SRL a Rovigo, produce vasi da fiori, referente Marco Bianchi, sito https://plasticaveneta.it"
+Esempio output: {"action":"create","ragione_sociale":"Plastica Veneta","forma_giuridica":"SRL","p_iva":null,"settore":"Materiali Plastici","nicchia_merceologica":"Produzione vasi da fiori","comune":"Rovigo","sito_web":"https://plasticaveneta.it","referente":"Marco Bianchi"}
 SYS;
 
         try {

@@ -17,25 +17,31 @@ class OverpassDiscoveryService
     public function discover(string $settore, string $zona, int $limit = 10, string $rawPrompt = ''): array
     {
         $limit = max(1, min(25, $limit));
-        $tagFilter = $this->resolveOsmFilter($settore, $rawPrompt);
-        $coords = $this->geocodeZone($zona);
+        $tagFilters = $this->resolveOsmFilters($settore, $rawPrompt);
+        if (empty($tagFilters)) {
+            return array();
+        }
 
+        $coords = $this->geocodeZone($zona);
         if (!$coords) {
-            return [];
+            return array();
         }
 
         $fetchCount = $limit * 3;
-        $ql = "[out:json][timeout:15];("
-            . "node(around:8500,{$coords['lat']},{$coords['lng']}){$tagFilter}[\"name\"][\"disused:amenity\"!~\".\"][\"abandoned:amenity\"!~\".\"][\"disused:shop\"!~\".\"];"
-            . "way(around:8500,{$coords['lat']},{$coords['lng']}){$tagFilter}[\"name\"][\"disused:amenity\"!~\".\"][\"abandoned:amenity\"!~\".\"][\"disused:shop\"!~\".\"];"
-            . ");out center {$fetchCount};";
+        $clauses = array();
+        foreach ($tagFilters as $tf) {
+            $clauses[] = "node(around:4500,{$coords['lat']},{$coords['lng']}){$tf}[\"name\"][\"disused:amenity\"!~\".\"][\"abandoned:amenity\"!~\".\"][\"disused:shop\"!~\".\"];";
+            $clauses[] = "way(around:4500,{$coords['lat']},{$coords['lng']}){$tf}[\"name\"][\"disused:amenity\"!~\".\"][\"abandoned:amenity\"!~\".\"][\"disused:shop\"!~\".\"];";
+        }
+
+        $ql = "[out:json][timeout:18];(" . implode('', $clauses) . ");out center {$fetchCount};";
 
         $elements = $this->queryMirrors($ql);
-        $results = [];
-        $seenNames = [];
+        $results = array();
+        $seenNames = array();
 
         foreach ($elements as $el) {
-            $tags = $el['tags'] ?? [];
+            $tags = $el['tags'] ?? array();
             $name = trim((string)($tags['name'] ?? ''));
             if ($name === '') continue;
 
@@ -49,27 +55,31 @@ class OverpassDiscoveryService
             $street = trim((string)($tags['addr:street'] ?? ''));
             $house = trim((string)($tags['addr:housenumber'] ?? ''));
             $postcode = trim((string)($tags['addr:postcode'] ?? ''));
-            $city = trim((string)($tags['addr:city'] ?? $zona));
+            $rawCity = trim((string)($tags['addr:city'] ?? ''));
+            if ($rawCity !== '' && mb_strtolower($rawCity) !== mb_strtolower(trim($zona))) {
+                continue;
+            }
+            $city = $rawCity !== '' ? $rawCity : $zona;
 
-            $addrParts = [];
+            $addrParts = array();
             if ($street !== '') $addrParts[] = trim($street . ($house !== '' ? " {$house}" : ''));
             $cityPart = trim(($postcode !== '' ? "{$postcode} " : '') . $city);
             if ($cityPart !== '') $addrParts[] = $cityPart;
 
             $phone = $tags['phone'] ?? $tags['contact:phone'] ?? $tags['mobile'] ?? null;
             $website = $tags['website'] ?? $tags['contact:website'] ?? null;
-            $nicchia = $tags['cuisine'] ?? $tags['amenity'] ?? $tags['shop'] ?? $tags['tourism'] ?? null;
+            $nicchia = $tags['cuisine'] ?? $tags['craft'] ?? $tags['office'] ?? $tags['healthcare'] ?? $tags['amenity'] ?? $tags['shop'] ?? $tags['tourism'] ?? null;
 
-            $results[] = [
+            $results[] = array(
                 'ragione_sociale' => $name,
                 'indirizzo' => implode(', ', $addrParts),
                 'settore' => $settore,
-                'nicchia_merceologica' => $nicchia ? ucfirst(str_replace(['_', ';'], [' ', ', '], (string)$nicchia)) : null,
+                'nicchia_merceologica' => $nicchia ? ucfirst(str_replace(array('_', ';'), array(' ', ', '), (string)$nicchia)) : null,
                 'lat' => $lat,
                 'lng' => $lng,
                 'telefono_centralino' => $phone ? trim((string)$phone) : null,
                 'sito_web' => $website ? rtrim(trim((string)$website), '/') : null,
-            ];
+            );
 
             if (count($results) >= $limit) break;
         }
@@ -77,56 +87,41 @@ class OverpassDiscoveryService
         return $results;
     }
 
-    protected function resolveOsmFilter(string $settore, string $rawPrompt): string
+    protected function resolveOsmFilters(string $settore, string $rawPrompt): array
     {
-        $text = mb_strtolower(trim($rawPrompt . ' ' . $settore));
-
-        if (preg_match('/\b(pizzeri[ae]?|pizza)\b/u', $text)) {
-            return '["amenity"~"restaurant|fast_food"]["cuisine"~"pizza",i]';
-        }
-        if (preg_match('/\b(kebab|panin[io]?|hamburger|piadineri[ae]?)\b/u', $text)) {
-            return '["amenity"="fast_food"]';
-        }
-        if (preg_match('/\b(bar|caff[eè]|caffetteri[ae]?|pub|birreri[ae]?|pasticceri[ae]?|gelateri[ae]?)\b/u', $text)) {
-            return '["amenity"~"cafe|bar|pub"]';
-        }
-        if (preg_match('/\b(ristorant[ei]?|trattori[ae]?|osteri[ae]?|ristorazione)\b/u', $text)) {
-            return '["amenity"~"restaurant|fast_food|pub"]';
-        }
-        if (preg_match('/\b(parrucchier[ei]?|barbier[ei]?|acconciator[ei]?)\b/u', $text)) {
-            return '["shop"="hairdresser"]';
-        }
-        if (preg_match('/\b(estetic[ao]?|estetist[ae]?|bellezza|centro estetico)\b/u', $text)) {
-            return '["shop"~"beauty|cosmetics"]';
-        }
-        if (preg_match('/\b(officin[ae]?|meccanic[oi]?|carrozzieri[ae]?|gommist[ai]?|autofficin[ae]?)\b/u', $text)) {
-            return '["shop"~"car_repair|tyres"]';
-        }
-        if (preg_match('/\b(hotel|alberg[oi]?|agriturism[oi]?|b&b|allogg[io]?)\b/u', $text)) {
-            return '["tourism"~"hotel|guest_house|agritourism|bed_and_breakfast|motel"]';
-        }
-        return '["shop"~"."]';
+        $resolved = app(\App\Services\ItalianReferenceService::class)->resolveSettore($rawPrompt . ' ' . $settore);
+        return $resolved['osm_tags'] ?? [];
     }
+
     protected function geocodeZone(string $zona): ?array
     {
-        try {
-            $resp = Http::timeout(8)
-                ->withUserAgent('KestrelLeadEngine/2.0 (contact@kestrel.local)')
-                ->get('https://' . 'nominatim.openstreetmap.org' . '/search', [
-                    'format' => 'json',
-                    'q' => trim($zona) . ', Italia',
-                    'limit' => 1,
-                ]);
-            if ($resp->successful() && !empty($resp->json()[0])) {
-                return [
-                    'lat' => (float)$resp->json()[0]['lat'],
-                    'lng' => (float)$resp->json()[0]['lon'],
-                ];
-            }
-        } catch (\Throwable $e) {
-            Log::warning('KESTREL Overpass geocode error', ['error' => $e->getMessage()]);
+        $ref = app(\App\Services\ItalianReferenceService::class)->resolveComune($zona);
+        if (!empty($ref['coords'])) {
+            return $ref['coords'];
         }
-        return null;
+
+        $key = mb_strtolower(trim($zona));
+        return \Illuminate\Support\Facades\Cache::rememberForever('kestrel:geo:' . md5($key), function () use ($zona) {
+            try {
+                $resp = Http::timeout(8)
+                    ->withHeaders(['Accept' => 'application/json'])
+                    ->withUserAgent('KestrelLeadEngine/2.0 (contact@kestrel.local)')
+                    ->get('https://' . 'nominatim.openstreetmap.org' . '/search', [
+                        'format' => 'json',
+                        'q' => trim($zona) . ', Italia',
+                        'limit' => 1,
+                    ]);
+                if ($resp->successful() && !empty($resp->json()[0])) {
+                    return [
+                        'lat' => (float)$resp->json()[0]['lat'],
+                        'lng' => (float)$resp->json()[0]['lon'],
+                    ];
+                }
+            } catch (\Throwable $e) {
+                Log::warning('KESTREL Overpass geocode error', ['error' => $e->getMessage()]);
+            }
+            return null;
+        });
     }
 
     protected function queryMirrors(string $ql): array

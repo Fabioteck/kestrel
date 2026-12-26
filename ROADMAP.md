@@ -54,3 +54,27 @@
 - [x] **Hardening OSINT & Blocco Dati Verificati (`is_locked`):** Check DNS preventivo, deep-fetch prioritario delle fonti pertinenti, filtro anti-omonimia e lucchetto di protezione in scheda azienda.
 - [x] **Header Globale Live (Coda & Jobs):** Contatori in tempo reale nella barra superiore con animazione attiva e refresh automatico a fine coda.
 - [x] **Comandi Telegram Operativi (`/cerca`, `/scheda`, `/doc`, `/rubrica`):** Ricerca singola da campo, consultazione schede aziendali e download diretto in chat dei documenti allegati.
+
+---
+
+## Aggiornamento Sessione — 26 Dicembre 2026 (Completato)
+* [x] **Pipeline Deterministica a 5 Stadi (`ItalianReferenceService`):**
+  * [x] Anagrafica statica completa di **7.904 comuni italiani** (`storage/app/comuni_italia.json`: Regione, Provincia, Sigla, CAP ufficiali, Prefissi telefonici, Coordinate).
+  * [x] Tassonomia merceologica atomica su 3 livelli (`storage/app/settori_italia.json`: Macro-Settore -> Settore -> Micro/ATECO + Tag OSM + Include/Exclude Keywords).
+  * [x] *Entity Match Gate* anti-omonimia intra-comunale, validazione CAP/prefisso provinciale, salvaguardia GPS Haversine e sanitizzazione contatti.
+* [x] **Pannello Impostazioni (`/settings`):**
+  * [x] Layout a 4 fisarmoniche chiuse di default (*Servizi & Demoni Bare-Metal*, *Connessioni GitHub/Email/AI*, *Whitelist & Blacklist OSINT*, *Tassonomia Atomica & Comuni ISTAT*).
+  * [x] Riavvio diretto da web di `telegram:poll` e `queue:work`, gestione cache e code fallite.
+* [x] **Dashboard & Telegram Control Center:**
+  * [x] Auto-hide automatico del nodo `NAS-Storage` quando scollegato.
+  * [x] *Ultime 5 Aziende Analizzate* a fisarmonica subito sotto la barra Discovery + *Target Proposti* a fisarmonica in fondo alla dashboard.
+  * [x] Documentazione completa esportata in `ENGINE_PIPELINE.md`.
+
+## Prossima Sessione — Fase 3: Gatekeeper CIRA, `pgvector` Semantic Caching & Rifiniture
+* [ ] **Gatekeeper Deterministico CIRA + Ricerca Semantica `pgvector`:**
+  * [ ] Intercettazione pre-query (Nodo A — Raspberry Pi 4) con match locale su `companies` e ricerca semantica vettoriale su PostgreSQL `pgvector` (`embedding`) prima di attivare il Nodo B (MacBook M1).
+  * [ ] Calcolo affinità tramite Distanza di Manhattan Normalizzata ($\sigma$) e Funzione di Smorzamento Termodinamico ($\Lambda$) legata a temperatura CPU e carico RAM.
+* [ ] **Cache Snippet OSINT & Telemetria Intent Parsing:**
+  * [ ] Cache su Redis/DB delle pagine OSINT bonificate + logging dell'output grezzo di `parseCommand` in `job_runs` + fallback parser deterministico offline.
+* [ ] **Affinamenti Extraction & UI:**
+  * [ ] Decodifica redirect Yahoo su `social_profiles.tripadvisor`, blacklist `rovigoinfocitta.it`, e modulo `/calendar` per pianificazione appuntamenti commerciali.

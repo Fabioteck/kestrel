@@ -53,6 +53,66 @@
             </form>
         </div>
 
+        <details class="bg-slate-900 border border-slate-800 rounded-xl shadow-lg group">
+            <summary class="px-5 py-3.5 cursor-pointer flex items-center justify-between gap-4 text-xs select-none list-none hover:bg-slate-800/40 rounded-xl transition">
+                <div class="flex items-center gap-3">
+                    <i class="fa-solid fa-building text-cyan-400"></i>
+                    <span class="font-bold text-sm text-slate-200">Ultime 5 Aziende Analizzate</span>
+                    <a href="{{ route('companies.index') }}" onclick="event.stopPropagation()" class="text-xs font-semibold text-cyan-400 hover:underline">Vedi tutte con filtri &rarr;</a>
+                </div>
+                <span class="inline-flex items-center gap-1.5 text-slate-400 group-hover:text-slate-200 font-semibold">
+                    <span>Dettagli</span>
+                    <span class="text-[11px] group-open:rotate-180 transition-transform">▼</span>
+                </span>
+            </summary>
+            <div class="px-5 pb-5 pt-3 border-t border-slate-800/80 overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
+                        <tr>
+                            <th class="py-2">Azienda</th>
+                            <th class="py-2">Settore &amp; Nicchia</th>
+                            <th class="py-2">Comune</th>
+                            <th class="py-2">Score / Stato</th>
+                            <th class="py-2 text-right">Scheda</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800">
+                        @forelse($companies->sortByDesc('id') as $comp)
+                        @php $score = $comp->scores->first(); @endphp
+                        <tr>
+                            <td class="py-3">
+                                <div class="font-semibold text-slate-100">{{ $comp->ragione_sociale }} <span class="text-xs text-slate-400">{{ $comp->forma_giuridica }}</span></div>
+                                <div class="text-xs text-slate-500">P.IVA: {{ $comp->p_iva ?? 'N/D' }} • Titolare: {{ $comp->intestatario ?? 'N/D' }}</div>
+                            </td>
+                            <td class="py-3 text-xs">
+                                <span class="text-emerald-300 block">{{ $comp->settore ?? 'Generico' }}</span>
+                                <span class="text-slate-400">{{ $comp->nicchia_merceologica ?? '-' }}</span>
+                            </td>
+                            <td class="py-3 text-xs text-slate-300">{{ $comp->indirizzo }}</td>
+                            <td class="py-3 text-xs">
+                                @if($score)
+                                    <span class="px-2 py-0.5 rounded bg-slate-800 text-amber-300">Gap {{ $score->gap_score }}/100</span>
+                                    <span class="block text-slate-400 mt-1">{{ $score->stato_reale }}</span>
+                                @else
+                                    <span class="text-slate-500">In attesa audit...</span>
+                                @endif
+                            </td>
+                            <td class="py-3 text-right">
+                                <a href="{{ route('companies.show', $comp) }}" class="text-xs bg-cyan-600 hover:bg-cyan-500 px-3 py-1.5 rounded-lg text-white font-semibold transition shadow-sm">
+                                    Apri Scheda →
+                                </a>
+                            </td>
+                        </tr>
+                        @empty
+                        <tr>
+                            <td colspan="5" class="py-6 text-center text-slate-500 text-xs">Nessuna azienda verificata presente.</td>
+                        </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </details>
+
         <!-- Job Monitor Bar (Accordion chiuso di default, ultimi 100 record paginati) -->
         @php
             $recentJobIds = \App\Models\JobRun::latest()->take(100)->pluck('id');
@@ -294,58 +354,7 @@
         </div>
         @endif
 
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
-            <h2 class="text-lg font-bold text-slate-200">Ultime 5 Aziende Analizzate <a href="{{ route('companies.index') }}" class="ml-3 text-xs font-semibold text-cyan-400 hover:underline">Vedi tutte con filtri &rarr;</a></h2>
-            <div class="overflow-x-auto">
-                <table class="w-full text-left text-sm">
-                    <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
-                        <tr>
-                            <th class="py-2">Azienda</th>
-                            <th class="py-2">Settore & Nicchia</th>
-                            <th class="py-2">Comune</th>
-                            <th class="py-2">Score / Stato</th>
-                            <th class="py-2 text-right">Scheda</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-800">
-                        @forelse($companies as $comp)
-                        @php $score = $comp->scores->first(); @endphp
-                        <tr>
-                            <td class="py-3">
-                                <div class="font-semibold text-slate-100">{{ $comp->ragione_sociale }} <span class="text-xs text-slate-400">{{ $comp->forma_giuridica }}</span></div>
-                                <div class="text-xs text-slate-500">P.IVA: {{ $comp->p_iva ?? 'N/D' }} • Titolare: {{ $comp->intestatario ?? 'N/D' }}</div>
-                            </td>
-                            <td class="py-3 text-xs">
-                                <span class="text-emerald-300 block">{{ $comp->settore ?? 'Generico' }}</span>
-                                <span class="text-slate-400">{{ $comp->nicchia_merceologica ?? '-' }}</span>
-                            </td>
-                            <td class="py-3 text-xs text-slate-300">{{ $comp->indirizzo }}</td>
-                            <td class="py-3 text-xs">
-                                @if($score)
-                                    <span class="px-2 py-0.5 rounded bg-slate-800 text-amber-300">Gap {{ $score->gap_score }}/100</span>
-                                    <span class="block text-slate-400 mt-1">{{ $score->stato_reale }}</span>
-                                @else
-                                    <span class="text-slate-500">In attesa audit...</span>
-                                @endif
-                            </td>
-                            <td class="py-3 text-right">
-                                <a href="{{ route('companies.show', $comp) }}" class="text-xs bg-cyan-600 hover:bg-cyan-500 px-3 py-1.5 rounded-lg text-white font-semibold transition shadow-sm">
-                                    Apri Scheda →
-                                </a>
-                            </td>
-                        </tr>
-                        @empty
-                        <tr>
-                            <td colspan="5" class="py-6 text-center text-slate-500 text-xs">Nessuna azienda verificata presente.</td>
-                        </tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-            <div></div>
-        </div>
-    </div>
-<script>
+        <script>
 setTimeout(() => {
     document.querySelectorAll('.kestrel-flash-alert').forEach(el => {
         el.classList.add('opacity-0');

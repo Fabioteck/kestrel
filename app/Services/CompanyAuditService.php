@@ -32,7 +32,7 @@ class CompanyAuditService
             $startTime = microtime(true);
             try {
                 $response = Http::timeout(10)
-                    ->withOptions(['verify' => true, 'allow_redirects' => true])
+                    ->withUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36')->withOptions(['verify' => false, 'allow_redirects' => true])
                     ->get($url);
 
                 $endTime = microtime(true);

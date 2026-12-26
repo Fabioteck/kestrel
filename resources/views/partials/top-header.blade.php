@@ -20,7 +20,7 @@
             KESTREL ENGINE
         </a>
         <p class="text-sm text-slate-400">Nodo Locale • AI Offload M1 • Pipeline Commerciale</p>
-        <div class="mt-3 flex flex-wrap items-center gap-2.5">
+                <div class="mt-3 flex flex-wrap items-center gap-2.5">
             @if(!request()->routeIs('dashboard'))
                 <a href="{{ route('dashboard') }}" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow transition">
                     <i class="fa-solid fa-gauge"></i> Dashboard
@@ -41,20 +41,25 @@
                     <i class="fa-solid fa-book"></i> Docs
                 </a>
             @endif
+            @if(!request()->routeIs('settings.index'))
+                <a href="{{ route('settings.index') }}" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold shadow transition">
+                    <i class="fa-solid fa-gear"></i> Impostazioni
+                </a>
+            @endif
         </div>
     </div>
 
     <div class="flex flex-wrap gap-3 text-xs">
         <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-            <span class="text-slate-400 block">Bozze Campo</span>
+            <span class="text-slate-400 block">Bozze</span>
             <span class="text-lg font-bold text-amber-400">{{ $kpiBozze }}</span>
         </div>
         <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-            <span class="text-slate-400 block">Proposti</span>
+            <span class="text-slate-400 block">Proposte</span>
             <span class="text-lg font-bold text-sky-400">{{ $kpiProposti }}</span>
         </div>
         <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-            <span class="text-slate-400 block">Approvati</span>
+            <span class="text-slate-400 block">OK</span>
             <span class="text-lg font-bold text-emerald-400">{{ $kpiApprovati }}</span>
         </div>
         <div class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
