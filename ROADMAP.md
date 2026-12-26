@@ -49,3 +49,8 @@
 - Deploy statico preview HTML/CSS/JS via `rsync` su `/preview/{token-univoco}/` con `noindex, nofollow`.
 - Configurazione persistenza worker (`systemd` / Supervisor) e cron per snapshot periodici.
 - Migrazione futura su Nodo 2 dedicato (Raspberry Pi 4) tramite dump PostgreSQL + copia directory.
+
+### Aggiornamento Sabato 26 Dicembre 2026
+- [x] **Hardening OSINT & Blocco Dati Verificati (`is_locked`):** Check DNS preventivo, deep-fetch prioritario delle fonti pertinenti, filtro anti-omonimia e lucchetto di protezione in scheda azienda.
+- [x] **Header Globale Live (Coda & Jobs):** Contatori in tempo reale nella barra superiore con animazione attiva e refresh automatico a fine coda.
+- [x] **Comandi Telegram Operativi (`/cerca`, `/scheda`, `/doc`, `/rubrica`):** Ricerca singola da campo, consultazione schede aziendali e download diretto in chat dei documenti allegati.
