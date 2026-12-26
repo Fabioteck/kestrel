@@ -10,12 +10,30 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
     <div class="max-w-7xl mx-auto px-4 py-8 space-y-8">
         @include('partials.top-header')
-        
+
+        @if(session('success'))
+            <div class="mb-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 px-4 py-3 rounded-lg text-sm flex items-center gap-2">
+                <i class="fa-solid fa-check-circle"></i> {{ session('success') }}
+            </div>
+        @endif
+        @if(session('error'))
+            <div class="mb-4 bg-rose-500/10 border border-rose-500/20 text-rose-400 px-4 py-3 rounded-lg text-sm flex items-center gap-2">
+                <i class="fa-solid fa-triangle-exclamation"></i> {{ session('error') }}
+            </div>
+        @endif
 
         <div class="mb-4 flex items-center justify-between">
             <div>
                 <h2 class="text-xl font-bold text-cyan-400 flex items-center gap-2"><i class="fa-solid fa-building"></i> Anagrafica Aziende Verificate</h2>
                 <p class="text-xs text-slate-400">Archivio completo prospect &amp; clienti • Totale: <strong class="text-slate-200">{{ $totalCompanies }}</strong> aziende</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <a href="{{ route('companies.export.csv', request()->all()) }}" class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs px-3.5 py-2 rounded-lg transition shadow-md flex items-center gap-1.5">
+                    <i class="fa-solid fa-file-excel"></i> Esporta CSV
+                </a>
+                <button onclick="openImportCsvModal()" class="bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs px-3.5 py-2 rounded-lg transition shadow-md flex items-center gap-1.5">
+                    <i class="fa-solid fa-file-import"></i> Importa CSV
+                </button>
             </div>
         </div>
 
@@ -78,7 +96,14 @@
                                 <div class="text-slate-300">{{ $company->telefono_centralino ?? 'Tel: N/D' }}</div>
                                 <div class="flex flex-wrap gap-1 mt-1">
                                     @if($company->sito_web)
-                                        <span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800/60 text-[10px]">Sito</span>
+                                        @php
+                                            $url = (str_starts_with($company->sito_web, 'http://') || str_starts_with($company->sito_web, 'https://'))
+                                                ? $company->sito_web
+                                                : 'https://' . $company->sito_web;
+                                        @endphp
+                                        <a href="{{ $url }}" target="_blank" class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800/60 text-[10px] hover:bg-sky-900 transition inline-flex items-center gap-1">
+                                            <i class="fa-solid fa-globe"></i> Sito
+                                        </a>
                                     @endif
                                     @foreach(array_keys($socials) as $net)
                                         <span class="px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800/60 text-[10px] capitalize">{{ $net }}</span>
@@ -95,10 +120,30 @@
                                     <span class="text-slate-500 italic">In attesa audit...</span>
                                 @endif
                             </td>
-                            <td class="py-3 px-4 text-right">
-                                <a href="{{ route('companies.show', $company) }}" class="inline-flex items-center gap-1 bg-cyan-600 hover:bg-cyan-500 text-white px-3 py-1.5 rounded-lg font-semibold transition shadow-sm">
-                                    Apri Scheda <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                                </a>
+                            <td class="py-3 px-4 text-right whitespace-nowrap">
+                                <div class="inline-flex items-center gap-2" id="actions-default-{{ $company->id }}">
+                                    <a href="{{ route('companies.show', $company) }}" class="inline-flex items-center gap-1 bg-cyan-600 hover:bg-cyan-500 text-white px-3 py-1.5 rounded-lg font-semibold transition shadow-sm">
+                                        Apri Scheda <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                                    </a>
+                                    <button type="button" onclick="document.getElementById('actions-default-{{ $company->id }}').classList.add('hidden'); document.getElementById('actions-confirm-{{ $company->id }}').classList.remove('hidden');"
+                                        class="inline-flex items-center gap-1 bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-800/70 px-2.5 py-1.5 rounded-lg font-semibold transition" title="Elimina Azienda">
+                                        <i class="fa-solid fa-trash-can text-[11px]"></i>
+                                    </button>
+                                </div>
+                                <div class="hidden inline-flex items-center gap-1.5 bg-rose-950/90 border border-rose-700 px-2.5 py-1 rounded-lg" id="actions-confirm-{{ $company->id }}">
+                                    <span class="text-[11px] font-bold text-rose-200 mr-1">Sei sicuro?</span>
+                                    <form action="{{ route('companies.destroy', $company) }}" method="POST" class="inline">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold px-2 py-0.5 rounded transition">
+                                            Conferma
+                                        </button>
+                                    </form>
+                                    <button type="button" onclick="document.getElementById('actions-confirm-{{ $company->id }}').classList.add('hidden'); document.getElementById('actions-default-{{ $company->id }}').classList.remove('hidden');"
+                                        class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold px-2 py-0.5 rounded transition">
+                                        Annulla
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     @empty
@@ -114,5 +159,47 @@
             {{ $companies->links() }}
         </div>
     </div>
+
+    <!-- Import CSV Modal -->
+    <div id="importCsvModal" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 class="text-lg font-bold text-cyan-400 flex items-center gap-2"><i class="fa-solid fa-file-import"></i> Importa Aziende da CSV</h3>
+                <button type="button" onclick="closeImportCsvModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <form action="{{ route('companies.import.csv') }}" method="POST" enctype="multipart/form-data" class="space-y-4">
+                @csrf
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Seleziona file CSV dal Server (opzionale)</label>
+                    <select name="server_csv_file" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none mb-3">
+                        <option value="">-- Seleziona un file CSV da storage/app/arricchimento_dati --</option>
+                        @foreach(glob(storage_path('app/arricchimento_dati/*.csv')) ?: [] as $f)
+                            <option value="{{ basename($f) }}">{{ basename($f) }}</option>
+                        @endforeach
+                    </select>
+
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Seleziona file CSV (separatore `;`, UTF-8 con BOM)</label>
+                    <input type="file" name="csv_file" accept=".csv,.txt" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none file:mr-4 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-cyan-600 file:text-white hover:file:bg-cyan-500">
+                    <p class="text-[11px] text-slate-500 mt-1">Logica Upsert: cerca per ID, Partita IVA o Dominio Web. Non sovrascrive mai campi esistenti con celle vuote e collega i referenti.</p>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeImportCsvModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-xs transition">Annulla</button>
+                    <button type="submit" class="bg-cyan-600 hover:bg-cyan-500 text-white font-bold px-4 py-2 rounded-lg text-xs transition flex items-center gap-1">
+                        <i class="fa-solid fa-upload"></i> Avvia Importazione
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <script>
+        function openImportCsvModal() {
+            document.getElementById('importCsvModal').classList.remove('hidden');
+            document.getElementById('importCsvModal').classList.add('flex');
+        }
+        function closeImportCsvModal() {
+            document.getElementById('importCsvModal').classList.add('hidden');
+            document.getElementById('importCsvModal').classList.remove('flex');
+        }
+    </script>
 </body>
 </html>

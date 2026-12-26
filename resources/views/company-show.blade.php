@@ -42,12 +42,20 @@
                 </a>
             </div>
             <div class="flex items-center gap-3">
+                <form action="{{ route('companies.toggle-lock', $company) }}" method="POST" class="inline">
+                    @csrf
+                    <button type="submit" class="{{ $company->is_locked ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700' }} font-semibold text-xs px-3.5 py-2 rounded-lg transition shadow-md flex items-center gap-1.5" title="Blocca o sblocca la sovrascrittura automatica dei dati">
+                        <i class="fa-solid {{ $company->is_locked ? 'fa-lock' : 'fa-lock-open' }}"></i> {{ $company->is_locked ? 'Dati Bloccati (Sblocca)' : 'Blocca Dati' }}
+                    </button>
+                </form>
+                @if(!$company->is_locked)
                 <form action="{{ route('companies.enrich', $company) }}" method="POST" class="inline">
                     @csrf
                     <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs px-3.5 py-2 rounded-lg transition shadow-md flex items-center gap-1.5" title="Avvia arricchimento dati online via Ollama & Redis">
                         <i class="fa-solid fa-magnifying-glass-arrow-right"></i> Arricchisci Dati Online
                     </button>
                 </form>
+                @endif
                 <button onclick="openEditCompanyModal()" class="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs px-3.5 py-2 rounded-lg transition shadow-md flex items-center gap-1.5">
                     <i class="fa-solid fa-pen-to-square"></i> Modifica Azienda
                 </button>
@@ -101,6 +109,12 @@
                     @endif
                     @if(!empty($company->social_profiles['facebook']))
                         <a href="{{ $company->social_profiles['facebook'] }}" target="_blank" class="px-2 py-1 bg-blue-500/10 text-blue-400 border border-blue-500/20 text-xs rounded-md hover:underline"><i class="fa-brands fa-facebook mr-1"></i> Facebook</a>
+                    @endif
+                    @php
+                        $youtubeUrl = $company->social_profiles['youtube'] ?? ($company->snapshots->first()?->social_channels['youtube']['url'] ?? null);
+                    @endphp
+                    @if(!empty($youtubeUrl))
+                        <a href="{{ $youtubeUrl }}" target="_blank" class="px-2 py-1 bg-rose-500/10 text-rose-400 border border-rose-500/20 text-xs rounded-md hover:underline"><i class="fa-brands fa-youtube mr-1"></i> YouTube</a>
                     @endif
                     @if(!empty($company->social_profiles['instagram']))
                         <a href="{{ $company->social_profiles['instagram'] }}" target="_blank" class="px-2 py-1 bg-pink-500/10 text-pink-400 border border-pink-500/20 text-xs rounded-md hover:underline"><i class="fa-brands fa-instagram mr-1"></i> Instagram</a>
@@ -361,89 +375,58 @@
                         <h2 class="text-lg font-bold flex items-center gap-2">
                             <i class="fa-solid fa-file-lines text-cyan-400"></i> Artefatti & Documenti
                         </h2>
-                        <form action="{{ route('companies.artifacts.generate', $company) }}" method="POST" class="inline">
-                            @csrf
-                            <button type="submit" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition" title="Genera proposta e artefatti HTML/PDF">
-                                <i class="fa-solid fa-wand-magic-sparkles"></i> Genera
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="openUploadDocumentModal()" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition" title="Carica file">
+                                <i class="fa-solid fa-upload"></i> + Carica File
                             </button>
-                        </form>
+                            <form action="{{ route('companies.artifacts.generate', $company) }}" method="POST" class="inline">
+                                @csrf
+                                <button type="submit" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition" title="Genera proposta e artefatti HTML/PDF">
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i> Genera
+                                </button>
+                            </form>
+                        </div>
                     </div>
                     @if($company->documents->isEmpty())
                         <p class="text-slate-400 text-sm italic">Nessun artefatto o documento registrato.</p>
                     @else
                         <div class="space-y-3">
                             @foreach($company->documents as $doc)
-                                <div class="p-3 bg-slate-900 border border-dark-border rounded-lg flex flex-col gap-1">
+                                @php
+                                    $ext = strtolower(pathinfo($doc->file_path, PATHINFO_EXTENSION));
+                                    $docTitle = $doc->title ?? basename($doc->file_path);
+                                @endphp
+                                <div class="p-3 bg-slate-900 border border-dark-border rounded-lg flex flex-col gap-2">
                                     <div class="flex justify-between items-center">
-                                        <span class="font-semibold text-xs text-cyan-300 uppercase">{{ $doc->type }}</span>
-                                        <span class="text-[10px] text-slate-500">v{{ $doc->version }}</span>
+                                        <span class="font-semibold text-xs text-slate-200 truncate max-w-[220px]" title="{{ $docTitle }}">{{ $docTitle }}</span>
+                                        <div class="flex items-center gap-2">
+                                            <span class="px-2 py-0.5 bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 text-[10px] font-bold uppercase rounded">{{ $ext ?: ($doc->type ?? 'file') }}</span>
+                                            <span class="text-[10px] text-slate-500">v{{ $doc->version }}</span>
+                                        </div>
                                     </div>
-                                    <div class="text-xs font-mono text-slate-400 truncate" title="{{ $doc->file_path }}">{{ $doc->file_path }}</div>
-                                    <div class="text-[10px] text-slate-500">Generato: {{ $doc->generated_at?->format('d/m/Y H:i') }}</div>
+                                    <div class="text-[11px] font-mono text-slate-400 truncate" title="{{ $doc->file_path }}">{{ $doc->file_path }}</div>
+                                    <div class="flex items-center justify-between pt-1 border-t border-slate-800 text-xs">
+                                        <span class="text-[10px] text-slate-500">{{ $doc->generated_at?->format('d/m/Y H:i') }}</span>
+                                        <div class="flex items-center gap-3">
+                                            <a href="{{ route('companies.documents.download', [$company, $doc]) }}" class="text-cyan-400 hover:underline text-xs flex items-center gap-1">
+                                                <i class="fa-solid fa-download"></i> Scarica
+                                            </a>
+                                            @if(in_array($ext, ['md', 'txt', 'csv']))
+                                                <form action="{{ route('companies.documents.ingest', [$company, $doc]) }}" method="POST" class="inline">
+                                                    @csrf
+                                                    <button type="submit" class="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[10px] px-2 py-0.5 rounded transition flex items-center gap-1" title="Assorbi Dati AI">
+                                                        <i class="fa-solid fa-brain"></i> Assorbi Dati AI
+                                                    </button>
+                                                </form>
+                                            @endif
+                                        </div>
+                                    </div>
                                 </div>
                             @endforeach
                         </div>
                     @endif
                 </div>
             </div>
-        </div>
-
-        <!-- Fonti Verificate Catalogate (Full-Width Card) -->
-        <div class="bg-dark-card border border-dark-border rounded-xl p-6 mb-8 shadow-xl">
-            <details class="group">
-                <summary class="flex items-center justify-between cursor-pointer list-none">
-                    <div class="flex items-center gap-2">
-                        <i class="fa-solid fa-shield-halved text-emerald-400"></i>
-                        <h2 class="text-lg font-bold inline">Fonti Verificate Catalogate</h2>
-                        <span class="px-2 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs rounded-full font-bold">
-                            {{ $company->sources->count() }}
-                        </span>
-                    </div>
-                    <div class="flex items-center gap-3">
-                        <button onclick="event.stopPropagation(); openAddSourceModal('company', {{ $company->id }})" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition" title="Aggiungi fonte">
-                            <i class="fa-solid fa-plus"></i> + Fonte
-                        </button>
-                        <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform"></i>
-                    </div>
-                </summary>
-                <div class="mt-4 pt-4 border-t border-dark-border">
-                    @if($company->sources->isEmpty())
-                        <p class="text-slate-400 text-sm italic">Nessuna fonte verificata catalogata.</p>
-                    @else
-                        <div class="space-y-2 max-h-96 overflow-y-auto">
-                            @foreach($company->sources as $source)
-                                <div class="p-3 bg-slate-900 border border-dark-border rounded-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                                    <div class="flex items-center gap-3 flex-wrap md:flex-nowrap min-w-0">
-                                        <span class="px-2.5 py-1 bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 text-[11px] font-bold uppercase rounded whitespace-nowrap flex items-center gap-1.5">
-                                            @if($source->category === 'registro_imprese') <i class="fa-solid fa-building-columns"></i> Visura Camerale
-                                            @elseif($source->category === 'sito_web') <i class="fa-solid fa-globe"></i> Sito Ufficiale
-                                            @elseif($source->category === 'social') <i class="fa-solid fa-share-nodes"></i> Social
-                                            @elseif($source->category === 'directory') <i class="fa-solid fa-book-bookmark"></i> Directory
-                                            @else <i class="fa-solid fa-link"></i> {{ $source->category }}
-                                            @endif
-                                        </span>
-                                        @if($source->claim_summary)
-                                            <span class="text-slate-200 text-xs truncate max-w-md" title="{{ $source->claim_summary }}">
-                                                {{ $source->claim_summary }}
-                                            </span>
-                                        @endif
-                                    </div>
-                                    <div class="flex items-center gap-4 text-xs shrink-0 w-full md:w-auto justify-between md:justify-end">
-                                        @if($source->url)
-                                            <a href="{{ $source->url }}" target="_blank" class="text-cyan-400 hover:underline truncate max-w-xs" title="{{ $source->url }}">
-                                                <i class="fa-solid fa-link mr-1"></i>{{ $source->url }}
-                                            </a>
-                                        @endif
-                                        @if($source->captured_at)
-                                            <span class="text-[11px] text-slate-400 whitespace-nowrap"><i class="fa-solid fa-clock mr-1"></i>{{ $source->captured_at->format('d/m/Y H:i') }}</span>
-                                        @endif
-                                    </div>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-            </details>
         </div>
 
         <!-- Social & Media Intelligence Section -->
@@ -861,6 +844,44 @@
         </div>
     </div>
 
+    <!-- Upload Document Modal -->
+    <div id="uploadDocumentModal" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+        <div class="bg-dark-card border border-dark-border rounded-xl max-w-lg w-full p-6 shadow-2xl relative">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-xl font-bold text-white flex items-center gap-2">
+                    <i class="fa-solid fa-upload text-cyan-400"></i> Carica Documento Aziendale
+                </h3>
+                <button onclick="closeUploadDocumentModal()" class="text-slate-400 hover:text-white">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <form action="{{ route('companies.documents.upload', $company) }}" method="POST" enctype="multipart/form-data" class="space-y-4">
+                @csrf
+                <div>
+                    <label class="block text-xs uppercase text-slate-400 font-bold mb-1">Titolo Documento</label>
+                    <input type="text" name="title" placeholder="Es. Report OSINT" class="w-full bg-slate-900 border border-dark-border rounded-lg px-3 py-2 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs uppercase text-slate-400 font-bold mb-1">Tipo Documento</label>
+                    <select name="type" class="w-full bg-slate-900 border border-dark-border rounded-lg px-3 py-2 text-sm text-white">
+                        <option value="osint_report">osint_report</option>
+                        <option value="technical_audit">technical_audit</option>
+                        <option value="proposal">proposal</option>
+                        <option value="visura">visura</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs uppercase text-slate-400 font-bold mb-1">File (.md, .txt, .pdf, .csv, .json)</label>
+                    <input type="file" name="file" accept=".md,.txt,.pdf,.csv,.json" required class="w-full bg-slate-900 border border-dark-border rounded-lg px-3 py-2 text-sm text-white file:mr-4 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-cyan-600/20 file:text-cyan-300 hover:file:bg-cyan-600/30">
+                </div>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="button" onclick="closeUploadDocumentModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-sm transition">Annulla</button>
+                    <button type="submit" class="bg-cyan-600 hover:bg-cyan-500 text-white px-6 py-2 rounded-lg text-sm font-semibold transition">Carica File</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Leaflet JS -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
@@ -957,11 +978,17 @@
             @php
                 $latestSnapForChart = $company->snapshots()->latest('checked_at')->first();
                 $socialChannelsForChart = $latestSnapForChart?->social_channels ?? [];
+                $socialProfiles = $company->social_profiles ?? [];
+
+                $platforms = array_unique(array_merge(array_keys($socialProfiles), array_keys($socialChannelsForChart)));
                 $followerLabels = [];
                 $followerValues = [];
-                foreach ($socialChannelsForChart as $plat => $pData) {
+
+                foreach ($platforms as $plat) {
+                    $pData = $socialChannelsForChart[$plat] ?? [];
                     $metrics = $pData['metriche'] ?? [];
                     $followers = $metrics['followers'] ?? $metrics['iscritti'] ?? $metrics['subscribers'] ?? $metrics['fans'] ?? 0;
+
                     if (!is_numeric($followers) || $followers == 0) {
                         $desc = ($pData['og_description'] ?? '') . ' ' . ($pData['temi_contenuti'] ?? '');
                         if (preg_match('/([\d\.,]+)\s*(?:k|mila)?\s*(?:follower|followers|iscritti)/ui', $desc, $m)) {
@@ -972,11 +999,11 @@
                             }
                         }
                     }
-                    if (is_numeric($followers) && $followers > 0) {
-                        $followerLabels[] = ucfirst($plat);
-                        $followerValues[] = (int)$followers;
-                    }
+
+                    $followerLabels[] = ucfirst($plat);
+                    $followerValues[] = is_numeric($followers) ? (int)$followers : 0;
                 }
+
                 if (empty($followerLabels)) {
                     $followerLabels = ['Nessun follower rilevato'];
                     $followerValues = [0];
@@ -1046,6 +1073,73 @@
             document.getElementById('addSourceModal').classList.add('hidden');
             document.getElementById('addSourceModal').classList.remove('flex');
         }
+
+        function openUploadDocumentModal() {
+            document.getElementById('uploadDocumentModal').classList.remove('hidden');
+            document.getElementById('uploadDocumentModal').classList.add('flex');
+        }
+        function closeUploadDocumentModal() {
+            document.getElementById('uploadDocumentModal').classList.add('hidden');
+            document.getElementById('uploadDocumentModal').classList.remove('flex');
+        }
     </script>
+
+    <!-- Fonti Verificate Catalogate (Full-Width Card) -->
+    <div class="bg-dark-card border border-dark-border rounded-xl p-6 mb-8 shadow-xl">
+        <details class="group">
+            <summary class="flex items-center justify-between cursor-pointer list-none">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-shield-halved text-emerald-400"></i>
+                    <h2 class="text-lg font-bold inline">Fonti Verificate Catalogate</h2>
+                    <span class="px-2 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs rounded-full font-bold">
+                        {{ $company->sources->count() }}
+                    </span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button onclick="event.stopPropagation(); openAddSourceModal('company', {{ $company->id }})" class="bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-xs px-2.5 py-1 rounded transition" title="Aggiungi fonte">
+                        <i class="fa-solid fa-plus"></i> + Fonte
+                    </button>
+                    <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform"></i>
+                </div>
+            </summary>
+            <div class="mt-4 pt-4 border-t border-dark-border">
+                @if($company->sources->isEmpty())
+                    <p class="text-slate-400 text-sm italic">Nessuna fonte verificata catalogata.</p>
+                @else
+                    <div class="space-y-2 max-h-96 overflow-y-auto">
+                        @foreach($company->sources as $source)
+                            <div class="p-3 bg-slate-900 border border-dark-border rounded-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+                                <div class="flex items-center gap-3 flex-wrap md:flex-nowrap min-w-0">
+                                    <span class="px-2.5 py-1 bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 text-[11px] font-bold uppercase rounded whitespace-nowrap flex items-center gap-1.5">
+                                        @if($source->category === 'registro_imprese') <i class="fa-solid fa-building-columns"></i> Visura Camerale
+                                        @elseif($source->category === 'sito_web') <i class="fa-solid fa-globe"></i> Sito Ufficiale
+                                        @elseif($source->category === 'social') <i class="fa-solid fa-share-nodes"></i> Social
+                                        @elseif($source->category === 'directory') <i class="fa-solid fa-book-bookmark"></i> Directory
+                                        @else <i class="fa-solid fa-link"></i> {{ $source->category }}
+                                        @endif
+                                    </span>
+                                    @if($source->claim_summary)
+                                        <span class="text-slate-200 text-xs truncate max-w-md" title="{{ $source->claim_summary }}">
+                                            {{ $source->claim_summary }}
+                                        </span>
+                                    @endif
+                                </div>
+                                <div class="flex items-center gap-4 text-xs shrink-0 w-full md:w-auto justify-between md:justify-end">
+                                    @if($source->url)
+                                        <a href="{{ $source->url }}" target="_blank" class="text-cyan-400 hover:underline truncate max-w-xs" title="{{ $source->url }}">
+                                            <i class="fa-solid fa-link mr-1"></i>{{ $source->url }}
+                                        </a>
+                                    @endif
+                                    @if($source->captured_at)
+                                        <span class="text-[11px] text-slate-400 whitespace-nowrap"><i class="fa-solid fa-clock mr-1"></i>{{ $source->captured_at->format('d/m/Y H:i') }}</span>
+                                    @endif
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+        </details>
+    </div>
 </body>
 </html>

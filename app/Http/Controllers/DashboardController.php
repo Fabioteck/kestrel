@@ -392,7 +392,7 @@ class DashboardController extends Controller
             'id' => count($history) + 1,
             'time' => now()->timezone('Europe/Rome')->format('H:i'),
             'mode' => 'Ricerca Singola',
-            'prompt' => $prompt,
+            'prompt' => "Arricchimento: " . $company->ragione_sociale . ($company->indirizzo ? " (" . $company->indirizzo . ")" : ""),
             'found_count' => 1,
             'items' => [['id' => $company->id, 'name' => $company->ragione_sociale, 'city' => $company->indirizzo]],
         ]);
@@ -456,6 +456,311 @@ class DashboardController extends Controller
         $totalCompanies = Company::where('ateco', '!=', 'DA_VERIFICARE')->orWhereNull('ateco')->count();
 
         return view('companies-index', compact('companies', 'settoriEsistenti', 'totalCompanies'));
+    }
+
+    public function exportCsv(Request $request)
+    {
+        $query = Company::where(function ($q) {
+            $q->where('ateco', '!=', 'DA_VERIFICARE')->orWhereNull('ateco');
+        })->with(['snapshots', 'scores', 'contacts']);
+
+        if ($search = trim((string) $request->input('q'))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('ragione_sociale', 'ilike', "%{$search}%")
+                  ->orWhere('p_iva', 'ilike', "%{$search}%")
+                  ->orWhere('indirizzo', 'ilike', "%{$search}%")
+                  ->orWhere('email_generica', 'ilike', "%{$search}%");
+            });
+        }
+
+        if ($settore = trim((string) $request->input('settore'))) {
+            $query->where('settore', $settore);
+        }
+
+        if ($comune = trim((string) $request->input('comune'))) {
+            $query->where('indirizzo', 'ilike', "%{$comune}%");
+        }
+
+        if ($gapFilter = $request->input('gap')) {
+            $query->whereHas('scores', function ($q) use ($gapFilter) {
+                if ($gapFilter === 'high') $q->where('gap_score', '>=', 60);
+                elseif ($gapFilter === 'mid') $q->whereBetween('gap_score', [30, 59]);
+                elseif ($gapFilter === 'low') $q->where('gap_score', '<', 30);
+            });
+        }
+
+        $companies = $query->latest()->get();
+
+        $filename = 'companies_export_' . date('Y-m-d_H-i-s') . '.csv';
+
+        $headers = [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+        ];
+
+        $callback = function() use ($companies) {
+            $file = fopen('php://output', 'w');
+            // UTF-8 BOM
+            fprintf($file, chr(0xEF).chr(0xBB).chr(0xBF));
+
+            fputcsv($file, [
+                'id',
+                'ragione_sociale',
+                'forma_giuridica',
+                'p_iva',
+                'settore',
+                'nicchia_merceologica',
+                'indirizzo',
+                'sito_web',
+                'email_generica',
+                'pec',
+                'codice_sdi',
+                'telefono_centralino',
+                'stima_addetti',
+                'instagram',
+                'facebook',
+                'linkedin',
+                'whatsapp',
+                'referente_nome',
+                'referente_cognome',
+                'referente_ruolo',
+                'referente_email',
+                'referente_cellulare',
+                'note_campo',
+            ], ';');
+
+            foreach ($companies as $company) {
+                $primaryContact = $company->contacts->where('pivot.is_primary', true)->first() ?? $company->contacts->first();
+                $socials = is_array($company->social_profiles) ? $company->social_profiles : [];
+                $messaging = is_array($company->messaging_channels) ? $company->messaging_channels : [];
+
+                fputcsv($file, [
+                    $company->id,
+                    $company->ragione_sociale,
+                    $company->forma_giuridica,
+                    $company->p_iva,
+                    $company->settore,
+                    $company->nicchia_merceologica,
+                    $company->indirizzo,
+                    $company->sito_web,
+                    $company->email_generica,
+                    $company->pec,
+                    $company->codice_sdi,
+                    $company->telefono_centralino,
+                    $company->stima_addetti,
+                    $socials['instagram'] ?? '',
+                    $socials['facebook'] ?? '',
+                    $socials['linkedin'] ?? ($primaryContact?->linkedin_url ?? ''),
+                    $messaging['whatsapp'] ?? ($primaryContact?->messaging_channels['whatsapp'] ?? ''),
+                    $primaryContact?->nome ?? '',
+                    $primaryContact?->cognome ?? '',
+                    $primaryContact?->pivot?->role ?? '',
+                    $primaryContact?->email_personale ?? '',
+                    $primaryContact?->cellulare_diretto ?? '',
+                    $company->note_campo,
+                ], ';');
+            }
+
+            fclose($file);
+        };
+
+        return response()->stream($callback, 200, $headers);
+    }
+
+    public function importCsv(Request $request)
+    {
+        $serverCsv = $request->input('server_csv_file');
+        $path = null;
+
+        if ($serverCsv) {
+            $safeName = basename($serverCsv);
+            $path = storage_path('app/arricchimento_dati/' . $safeName);
+            if (!file_exists($path)) {
+                return back()->with('error', 'Il file CSV selezionato sul server non esiste.');
+            }
+        } else {
+            $request->validate([
+                'csv_file' => 'required|file|mimes:csv,txt',
+            ]);
+            $path = $request->file('csv_file')->getRealPath();
+        }
+
+        $file = fopen($path, 'r');
+
+        if ($file === false) {
+            return back()->with('error', 'Impossibile leggere il file CSV caricato.');
+        }
+
+        $header = fgetcsv($file, 0, ';');
+        if (!$header || count($header) < 2) {
+            rewind($file);
+            $header = fgetcsv($file, 0, ',');
+            $delimiter = ',';
+        } else {
+            $delimiter = ';';
+        }
+
+        if (!$header) {
+            fclose($file);
+            return back()->with('error', 'Il file CSV non contiene intestazioni valide.');
+        }
+
+        $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', $header[0]);
+        $header = array_map('trim', $header);
+
+        $createdCount = 0;
+        $updatedCount = 0;
+        $skippedCount = 0;
+
+        $normalizeDomain = function(?string $url) {
+            if (empty($url)) return null;
+            $host = parse_url($url, PHP_URL_HOST);
+            if (!$host) {
+                $host = parse_url('http://' . ltrim($url, '/'), PHP_URL_HOST);
+            }
+            $host = $host ?: strtolower(trim($url));
+            return preg_replace('/^www\./', '', strtolower($host));
+        };
+
+        while (($rowValues = fgetcsv($file, 0, $delimiter)) !== false) {
+            if (count($rowValues) < count($header)) {
+                $rowValues = array_pad($rowValues, count($header), '');
+            }
+            $row = array_combine($header, array_slice($rowValues, 0, count($header)));
+            if (!$row || empty(array_filter($row))) {
+                $skippedCount++;
+                continue;
+            }
+
+            $id = trim($row['id'] ?? '');
+            $pIva = trim($row['p_iva'] ?? '');
+            $sitoWeb = trim($row['sito_web'] ?? '');
+            $domain = $normalizeDomain($sitoWeb);
+
+            $company = null;
+            if ($id !== '' && is_numeric($id)) {
+                $company = Company::find($id);
+            }
+            if (!$company && $pIva !== '') {
+                $company = Company::where('p_iva', $pIva)->first();
+            }
+            if (!$company && $domain) {
+                $company = Company::where('sito_web', 'ilike', "%{$domain}%")->first();
+            }
+
+            $fields = [
+                'ragione_sociale', 'forma_giuridica', 'p_iva', 'settore', 'nicchia_merceologica',
+                'indirizzo', 'sito_web', 'email_generica', 'pec', 'codice_sdi',
+                'telefono_centralino', 'stima_addetti', 'note_campo'
+            ];
+
+            if ($company) {
+                $updateData = [];
+                foreach ($fields as $field) {
+                    if (array_key_exists($field, $row) && $row[$field] !== '' && $row[$field] !== null) {
+                        $val = trim($row[$field]);
+                        if (empty($company->{$field}) || $company->{$field} !== $val) {
+                            $updateData[$field] = $val;
+                        }
+                    }
+                }
+
+                $socials = $company->social_profiles ?? [];
+                if (!empty($row['instagram'])) $socials['instagram'] = trim($row['instagram']);
+                if (!empty($row['facebook'])) $socials['facebook'] = trim($row['facebook']);
+                if (!empty($row['linkedin'])) $socials['linkedin'] = trim($row['linkedin']);
+                if (!empty($socials)) $updateData['social_profiles'] = $socials;
+
+                $messaging = $company->messaging_channels ?? [];
+                if (!empty($row['whatsapp'])) $messaging['whatsapp'] = trim($row['whatsapp']);
+                if (!empty($messaging)) $updateData['messaging_channels'] = $messaging;
+
+                if (!empty($updateData)) {
+                    $company->update($updateData);
+                    $updatedCount++;
+                } else {
+                    $skippedCount++;
+                }
+            } else {
+                $createData = [];
+                foreach ($fields as $field) {
+                    if (array_key_exists($field, $row) && $row[$field] !== '' && $row[$field] !== null) {
+                        $createData[$field] = trim($row[$field]);
+                    }
+                }
+                if (empty($createData['ragione_sociale'])) {
+                    $createData['ragione_sociale'] = 'Azienda Importata ' . date('Y-m-d H:i:s');
+                }
+
+                $socials = [];
+                if (!empty($row['instagram'])) $socials['instagram'] = trim($row['instagram']);
+                if (!empty($row['facebook'])) $socials['facebook'] = trim($row['facebook']);
+                if (!empty($row['linkedin'])) $socials['linkedin'] = trim($row['linkedin']);
+                if (!empty($socials)) $createData['social_profiles'] = $socials;
+
+                $messaging = [];
+                if (!empty($row['whatsapp'])) $messaging['whatsapp'] = trim($row['whatsapp']);
+                if (!empty($messaging)) $createData['messaging_channels'] = $messaging;
+
+                $company = Company::create($createData);
+                $createdCount++;
+            }
+
+            $refNome = trim($row['referente_nome'] ?? '');
+            $refCognome = trim($row['referente_cognome'] ?? '');
+            if ($refNome !== '' && $refCognome !== '') {
+                $refEmail = trim($row['referente_email'] ?? '');
+                $refCell = trim($row['referente_cellulare'] ?? '');
+                $refRuolo = trim($row['referente_ruolo'] ?? 'decision_maker');
+
+                $contact = null;
+                if ($refEmail !== '') {
+                    $contact = Contact::where('email_personale', $refEmail)->first();
+                }
+                if (!$contact && $refCell !== '') {
+                    $contact = Contact::where('cellulare_diretto', $refCell)->first();
+                }
+                if (!$contact) {
+                    $contact = Contact::where('nome', $refNome)->where('cognome', $refCognome)->first();
+                }
+
+                if (!$contact) {
+                    $contact = Contact::create([
+                        'nome' => $refNome,
+                        'cognome' => $refCognome,
+                        'email_personale' => $refEmail ?: null,
+                        'cellulare_diretto' => $refCell ?: null,
+                        'sorgente' => 'import_csv',
+                    ]);
+                } else {
+                    $contactData = [];
+                    if ($refEmail !== '' && empty($contact->email_personale)) $contactData['email_personale'] = $refEmail;
+                    if ($refCell !== '' && empty($contact->cellulare_diretto)) $contactData['cellulare_diretto'] = $refCell;
+                    if (!empty($contactData)) {
+                        $contact->update($contactData);
+                    }
+                }
+
+                if (!$company->contacts()->where('contacts.id', $contact->id)->exists()) {
+                    $company->contacts()->attach($contact->id, [
+                        'role' => $refRuolo ?: 'decision_maker',
+                        'is_decision_maker' => true,
+                        'is_primary' => true,
+                        'status' => 'active',
+                    ]);
+                } else {
+                    $company->contacts()->updateExistingPivot($contact->id, [
+                        'role' => $refRuolo ?: 'decision_maker',
+                        'is_decision_maker' => true,
+                        'is_primary' => true,
+                    ]);
+                }
+            }
+        }
+
+        fclose($file);
+
+        return back()->with('success', "Importazione CSV completata con successo: {$createdCount} creati, {$updatedCount} aggiornati, {$skippedCount} scartati/invariati.");
     }
 
     public function liveSystemMetrics()

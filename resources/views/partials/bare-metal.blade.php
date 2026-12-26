@@ -10,17 +10,18 @@
                 <span id="bm-led-macbook_m1" class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>
                 <span>MacBook-M1 (AI)</span>
             </button>
-            <button type="button" onclick="switchBmNode('rpi4_8gb')" id="bm-tab-rpi4_8gb" class="px-2.5 py-1 rounded-lg font-semibold transition flex items-center space-x-1.5 text-lime-100 hover:bg-lime-400/20">
-                <span id="bm-led-rpi4_8gb" class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>
-                <span>RPi4-8GB (ERP)</span>
-            </button>
             <button type="button" onclick="switchBmNode('nas_storage')" id="bm-tab-nas_storage" class="px-2.5 py-1 rounded-lg font-semibold transition flex items-center space-x-1.5 text-lime-100 hover:bg-lime-400/20">
                 <span id="bm-led-nas_storage" class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>
                 <span>NAS-Storage (Linux)</span>
             </button>
+            <button type="button" onclick="toggleBmBody()" id="bm-toggle-btn" class="ml-1 px-2.5 py-1 rounded-lg font-bold transition flex items-center gap-1 bg-slate-800 text-slate-300 hover:bg-slate-700" title="Mostra/Nascondi metriche hardware">
+                <span id="bm-toggle-text">Dettagli</span>
+                <span id="bm-toggle-arrow" class="text-[10px] transition-transform">▼</span>
+            </button>
         </div>
     </div>
 
+    <div id="bm-accordion-body" class="hidden pt-2 border-t border-slate-800/70">
     <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-3">
         <div class="bg-slate-950/80 rounded-lg p-3 border border-slate-800">
             <h3 class="text-[11px] font-medium text-slate-400 mb-1">CPU Temperature</h3>
@@ -84,14 +85,29 @@
         </div>
         <div class="text-slate-400">Agg.: <span id="bm-ts">--:--:--</span></div>
     </div>
+    </div>
 </section>
 <script>
+function toggleBmBody(forceOpen = null) {
+    const body = document.getElementById('bm-accordion-body');
+    const arrow = document.getElementById('bm-toggle-arrow');
+    if (!body) return;
+    const isHidden = body.classList.contains('hidden');
+    const shouldOpen = forceOpen !== null ? forceOpen : isHidden;
+    if (shouldOpen) {
+        body.classList.remove('hidden');
+        if (arrow) arrow.style.transform = 'rotate(180deg)';
+    } else {
+        body.classList.add('hidden');
+        if (arrow) arrow.style.transform = 'rotate(0deg)';
+    }
+}
 let bmCache = null;
 let currentBmNode = 'rpi4_4gb';
 
 function switchBmNode(nodeId) {
     currentBmNode = nodeId;
-    ['rpi4_4gb', 'macbook_m1', 'rpi4_8gb', 'nas_storage'].forEach(id => {
+    ['rpi4_4gb', 'macbook_m1', 'nas_storage'].forEach(id => {
         const btn = document.getElementById('bm-tab-' + id);
         if (!btn) return;
         btn.className = (id === nodeId)
@@ -168,7 +184,7 @@ async function pollLiveBareMetal() {
             const el = document.getElementById('srv-' + k);
             if (el) el.className = "w-2 h-2 rounded-full inline-block " + (ok ? "bg-emerald-400 shadow-[0_0_6px_#34d399]" : "bg-rose-500");
         });
-        ['macbook_m1', 'rpi4_8gb', 'nas_storage'].forEach(nid => {
+        ['macbook_m1', 'nas_storage'].forEach(nid => {
             const led = document.getElementById('bm-led-' + nid);
             const active = bmCache.external && bmCache.external[nid];
             if (led) led.className = "w-2 h-2 rounded-full inline-block " + (active ? "bg-emerald-400" : "bg-slate-400");

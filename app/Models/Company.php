@@ -34,6 +34,7 @@ class Company extends Model
         'social_profiles',
         'note_campo',
         'descrizione_ai',
+        'is_locked',
     ];
 
     protected $casts = [
@@ -41,6 +42,7 @@ class Company extends Model
         'messaging_channels' => 'array',
         'social_profiles' => 'array',
         'is_nonprofit' => 'boolean',
+        'is_locked' => 'boolean',
         'lat' => 'decimal:7',
         'lng' => 'decimal:7',
     ];

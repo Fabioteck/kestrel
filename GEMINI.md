@@ -18,3 +18,8 @@
    - Progetto isolato in `/var/www/kestrel` (fuori da `/var/www/html`, nessuna esposizione pubblica, accesso solo via tunnel SSH).
    - Offload AI su MacBook Pro M1 via Ollama in LAN.
    - Zero server SMTP esterni (invio proposte 100% manuale da Gmail).
+
+5. **Architettura Modulare & Micro-Prompt:**
+   - Non aggiungere più nuovi metodi al monolite `app/Http/Controllers/DashboardController.php`.
+   - Per ogni nuovo modulo (Calendario, Impostazioni, Statistiche, Observability, ecc.) crea sempre Controller dedicati e snelli (max 150-200 righe).
+   - Procedi per singoli step atomici (1-2 file per volta) per evitare saturazione di contesto.

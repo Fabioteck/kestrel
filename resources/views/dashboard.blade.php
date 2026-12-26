@@ -13,37 +13,6 @@
 
         @include('partials.bare-metal')
 
-        <!-- Job Monitor Bar -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl px-5 py-3 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
-            <div class="flex items-center gap-6">
-                <div class="flex items-center gap-2">
-                    <i class="fa-solid fa-layer-group text-sky-400"></i>
-                    <span class="text-slate-400">Job in Coda (Redis):</span>
-                    <span class="font-bold text-sky-300 text-sm">{{ $queueSize ?? 0 }}</span>
-                </div>
-                <div class="flex items-center gap-2">
-                    <i class="fa-solid fa-check-circle text-emerald-400"></i>
-                    <span class="text-slate-400">Job Completati:</span>
-                    <span class="font-bold text-emerald-300 text-sm">{{ $completedJobs ?? 0 }}</span>
-                </div>
-                <div class="flex items-center gap-2">
-                    <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
-                    <span class="text-slate-400">Job Falliti:</span>
-                    <span class="font-bold {{ ($failedJobsCount ?? 0) > 0 ? 'text-rose-400 animate-pulse' : 'text-slate-300' }} text-sm">{{ $failedJobsCount ?? 0 }}</span>
-                </div>
-            </div>
-            @if(($failedJobsCount ?? 0) > 0)
-            <form action="{{ route('queue.retry-failed') }}" method="POST">
-                @csrf
-                <button type="submit" class="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow-sm">
-                    <i class="fa-solid fa-rotate-right"></i> Rilancia Job Falliti (Retry All)
-                </button>
-            </form>
-            @else
-            <span class="text-slate-500 italic">Nessun errore in coda</span>
-            @endif
-        </div>
-
         @if(session('success'))
             <div class="kestrel-flash-alert transition-opacity duration-500 bg-emerald-950/70 border border-emerald-700 text-emerald-200 px-4 py-3 rounded-lg text-sm">{{ session('success') }}</div>
         @endif
@@ -83,6 +52,98 @@
                 </button>
             </form>
         </div>
+
+        <!-- Job Monitor Bar (Accordion chiuso di default, ultimi 100 record paginati) -->
+        @php
+            $recentJobIds = \App\Models\JobRun::latest()->take(100)->pluck('id');
+            $jobRuns = $recentJobIds->isNotEmpty()
+                ? \App\Models\JobRun::whereIn('id', $recentJobIds)->latest()->paginate(15, ['*'], 'jobs_page')
+                : new \Illuminate\Pagination\LengthAwarePaginator([], 0, 15);
+        @endphp
+        <details {{ request()->has('jobs_page') ? 'open' : '' }} class="bg-slate-900 border border-slate-800 rounded-xl shadow-lg group">
+            <summary class="px-5 py-3 cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-4 text-xs select-none list-none hover:bg-slate-800/40 rounded-xl transition">
+                <div class="flex flex-wrap items-center gap-6">
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-layer-group text-sky-400"></i>
+                        <span class="text-slate-400">Job in Coda (Redis):</span>
+                        <span class="font-bold text-sky-300 text-sm">{{ $queueSize ?? 0 }}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-check-circle text-emerald-400"></i>
+                        <span class="text-slate-400">Job Completati:</span>
+                        <span class="font-bold text-emerald-300 text-sm">{{ $completedJobs ?? 0 }}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
+                        <span class="text-slate-400">Job Falliti:</span>
+                        <span class="font-bold {{ ($failedJobsCount ?? 0) > 0 ? 'text-rose-400 animate-pulse' : 'text-slate-300' }} text-sm">{{ $failedJobsCount ?? 0 }}</span>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3">
+                    @if(($failedJobsCount ?? 0) > 0)
+                        <form action="{{ route('queue.retry-failed') }}" method="POST" onclick="event.stopPropagation()">
+                            @csrf
+                            <button type="submit" class="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3 py-1 rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                                <i class="fa-solid fa-rotate-right"></i> Rilancia Falliti
+                            </button>
+                        </form>
+                    @endif
+                    <span class="inline-flex items-center gap-1.5 text-slate-400 group-hover:text-slate-200 font-semibold">
+                        <span>Storico Job</span>
+                        <span class="text-[11px] group-open:rotate-180 transition-transform">▼</span>
+                    </span>
+                </div>
+            </summary>
+
+            <div class="px-5 pb-4 pt-3 border-t border-slate-800/80 space-y-3 text-xs">
+                <div class="overflow-x-auto rounded-lg border border-slate-800">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-950/70 border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                                <th class="py-2.5 px-3">ID &amp; Ora</th>
+                                <th class="py-2.5 px-3">Tipo Job</th>
+                                <th class="py-2.5 px-3">Target / Query</th>
+                                <th class="py-2.5 px-3">Tentativo</th>
+                                <th class="py-2.5 px-3">Stato</th>
+                                <th class="py-2.5 px-3">Dettagli</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-800/70">
+                            @forelse($jobRuns as $jr)
+                                <tr class="hover:bg-slate-800/30">
+                                    <td class="py-2 px-3 font-mono text-slate-400 whitespace-nowrap">
+                                        #{{ $jr->id }} • {{ $jr->created_at?->timezone('Europe/Rome')->format('d/m H:i:s') }}
+                                    </td>
+                                    <td class="py-2 px-3 font-semibold text-slate-200 whitespace-nowrap">{{ $jr->job_type }}</td>
+                                    <td class="py-2 px-3 text-slate-300">{{ $jr->target_label ?? 'N/D' }}</td>
+                                    <td class="py-2 px-3 font-mono text-slate-400">#{{ $jr->attempts }}</td>
+                                    <td class="py-2 px-3 whitespace-nowrap">
+                                        @if($jr->status === 'completed')
+                                            <span class="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/60 font-bold text-[10px]">COMPLETATO</span>
+                                        @elseif($jr->status === 'failed')
+                                            <span class="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60 font-bold text-[10px]">FALLITO</span>
+                                        @elseif($jr->status === 'retried')
+                                            <span class="px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800/60 font-bold text-[10px]">RITENTATO</span>
+                                        @else
+                                            <span class="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800/60 font-bold text-[10px]">IN CODA</span>
+                                        @endif
+                                    </td>
+                                    <td class="py-2 px-3 text-slate-400 max-w-xs truncate" title="{{ $jr->details }}">{{ $jr->details ?? 'In elaborazione...' }}</td>
+                                </tr>
+                            @empty
+                                <tr>
+                                    <td colspan="6" class="py-5 text-center text-slate-500 italic">Nessun job registrato finora. Lancia una ricerca per popolare lo storico.</td>
+                                </tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+
+                @if($jobRuns->hasPages())
+                    <div>{{ $jobRuns->links() }}</div>
+                @endif
+            </div>
+        </details>
 
         <datalist id="settori-list">
             @foreach($settoriEsistenti as $s)

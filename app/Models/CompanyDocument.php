@@ -13,6 +13,7 @@ class CompanyDocument extends Model
     protected $table = 'company_documents';
 
     protected $guarded = ['id'];
+    protected $fillable = ['company_id', 'deal_id', 'title', 'type', 'file_path', 'version', 'generated_at'];
 
     protected function casts(): array
     {

@@ -94,4 +94,39 @@ Scrivi Oggetto e Corpo dell'email facendo riferimento concreto alla loro attivit
 
         return '';
     }
+
+    public function extractCompanyData(string $text): array
+    {
+        $systemPrompt = "Estrai dal testo del documento aziendale i seguenti dati in formato JSON (se non presenti, metti null):
+{\"p_iva\": \"...\", \"pec\": \"...\", \"indirizzo\": \"...\", \"stima_addetti\": 123, \"note_campo\": \"...\"}
+Rispondi ESCLUSIVAMENTE con un oggetto JSON valido.";
+
+        try {
+            $response = Http::timeout($this->timeout)
+                ->post("{$this->url}/api/chat", [
+                    'model' => $this->model,
+                    'messages' => [
+                        ['role' => 'system', 'content' => $systemPrompt],
+                        ['role' => 'user', 'content' => $text],
+                    ],
+                    'format' => 'json',
+                    'options' => ['temperature' => 0],
+                    'stream' => false,
+                ]);
+
+            if ($response->successful()) {
+                $content = $response->json('message.content');
+                if (is_string($content)) {
+                    $decoded = json_decode($content, true);
+                    if (is_array($decoded)) {
+                        return $decoded;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::error('KESTREL Ollama extractCompanyData error', ['error' => $e->getMessage()]);
+        }
+
+        return [];
+    }
 }

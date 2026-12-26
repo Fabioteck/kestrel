@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CompanyDocumentController;
 use App\Http\Controllers\DashboardController;
 use Illuminate\Support\Facades\Route;
 
@@ -11,6 +12,7 @@ Route::post('/deals/{deal}/approve', [DashboardController::class, 'approveDeal']
 
 Route::get('/companies/{company}', [DashboardController::class, 'showCompany'])->name('companies.show');
 Route::put('/companies/{company}', [DashboardController::class, 'updateCompany'])->name('companies.update');
+Route::delete('/companies/{company}', [CompanyDocumentController::class, 'destroyCompany'])->name('companies.destroy');
 Route::post('/companies/{company}/confirm-draft', [DashboardController::class, 'confirmDraft'])->name('companies.confirm-draft');
 Route::post('/companies/{company}/contacts', [DashboardController::class, 'storeContact'])->name('contacts.store');
 Route::post('/companies/{company}/attach-contact', [DashboardController::class, 'attachExistingContact'])->name('companies.attach-contact');
@@ -23,6 +25,8 @@ Route::post('/companies/{company}/enrich', [DashboardController::class, 'enrichC
 Route::post('/queue/retry-failed', [DashboardController::class, 'retryFailedJobs'])->name('queue.retry-failed');
 
 Route::get('/companies', [DashboardController::class, 'companiesIndex'])->name('companies.index');
+Route::get('/companies/export-csv', [DashboardController::class, 'exportCsv'])->name('companies.export.csv');
+Route::post('/companies/import-csv', [DashboardController::class, 'importCsv'])->name('companies.import.csv');
 Route::get('/api/system/live', [DashboardController::class, 'liveSystemMetrics'])->name('api.system.live');
 
 Route::delete('/deals/{deal}', [DashboardController::class, 'destroyDeal'])->name('deals.destroy');
@@ -31,6 +35,9 @@ Route::post('/contacts', [DashboardController::class, 'storeGlobalContact'])->na
 
 Route::post('/companies/{company}/deals', [DashboardController::class, 'storeCompanyDeal'])->name('companies.deals.store');
 Route::post('/companies/{company}/generate-artifacts', [DashboardController::class, 'generateCompanyArtifacts'])->name('companies.artifacts.generate');
+Route::post('/companies/{company}/documents/upload', [CompanyDocumentController::class, 'uploadDocument'])->name('companies.documents.upload');
+Route::get('/companies/{company}/documents/{document}/download', [CompanyDocumentController::class, 'downloadDocument'])->name('companies.documents.download');
+Route::post('/companies/{company}/documents/{document}/ingest', [CompanyDocumentController::class, 'ingestDocument'])->name('companies.documents.ingest');
 
 Route::get('/docs/architecture', function () {
     $md = file_exists(base_path('PIPELINE_ARCHITECTURE.md'))
@@ -39,3 +46,8 @@ Route::get('/docs/architecture', function () {
     $htmlContent = \Illuminate\Support\Str::markdown($md);
     return view('docs-architecture', compact('htmlContent'));
 })->name('docs.architecture');
+
+Route::post("/companies/{company}/toggle-lock", function (\App\Models\Company $company) {
+    $company->update(["is_locked" => !$company->is_locked]);
+    return back()->with("status", $company->is_locked ? "Dati azienda bloccati e protetti." : "Dati azienda sbloccati.");
+})->name("companies.toggle-lock");

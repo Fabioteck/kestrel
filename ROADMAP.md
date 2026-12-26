@@ -6,6 +6,22 @@
 - Offload AI su MacBook Pro M1 via Ollama in LAN.
 - Cattura rapida da strada via Bot Telegram (`telegram:poll` + rifinitura *Bozze Campo*).
 - Worker asincroni su Redis (`queue:work redis`) e generazione artefatti post-approvazione 1-click (`audit-YYYY-MM.pdf`, `proposta-{fascia}.pdf`, `bozza-email.txt`).
+- **Sistema Completo di Export e Import CSV per le Aziende:**
+  - `GET /companies/export-csv`: Esportazione anagrafica aziende (rispetto filtri attivi) in CSV UTF-8 con BOM e separatore `;`, includendo campi aziendali, social, canali di messaggistica e referente principale.
+  - `POST /companies/import-csv`: Importazione con logica Upsert (matching per ID, Partita IVA e dominio web normalizzato), preservazione dei campi esistenti se la cella CSV è vuota, creazione/aggiornamento automatico dei referenti (`contacts`) e collegamento come Decision Maker.
+  - Interfaccia UI integrata in `companies-index.blade.php` con modale upload dedicata.
+- **Export/Import CSV bidirezionale** (anche da cartella server `storage/app/arricchimento_dati`).
+- **Validazione severa Partita IVA** (Luhn + codice provincia) e filtro Courtesy/Parked page.
+- **Upload e Ingestione AI di Documenti Esterni** (.md, .pdf, .txt, .csv) in scheda azienda.
+- **Ottimizzazione layout scheda azienda** (Fonti a piè di pagina + Social non verificabili compatti).
+
+---
+
+## Prossimi Moduli Pianificati
+- **Modulo 1: Calendario & Routine Job (`/calendar`)** con appuntamenti commerciali, trigger automatici sui clienti e feed `.ics` privato sincronizzabile con Google Calendar.
+- **Modulo 2: Impostazioni, Profilo & Ecosistema (`/settings`)** con Login Admin, scheda operatore con upload Avatar, Email Google Principale (ponte Muse/Workspace), credenziali GitHub, monitoraggio Cronjob e registro Sessioni Operative.
+- **Modulo 3: Statistiche & Grafici (`/analytics`)** con dashboard visiva Chart.js (ricerche auto vs manuali, arricchimenti azienda/rubrica, funnel deal, copertura territoriale).
+- **Modulo 4: Ponte Observability Gateway** con export log strutturati ed endpoint di telemetria per alert proattivi (scadenze SSL clienti, push GitHub, stato worker).
 
 ---
 

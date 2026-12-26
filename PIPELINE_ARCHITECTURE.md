@@ -35,13 +35,19 @@ Il sistema opera su un'architettura distribuita locale progettata per zero costi
 Per evitare falsi positivi e omonimie, l'arricchimento segue una catena rigida in due fasi:
 
 ### Stadio 1 — Arricchimento Azienda (`EntityEnrichmentService`)
-1. **Scraping Deterministico Multi-Sorgente:** Interroga motori web decodificando gli URL reali ed estraendo i testi del sito ufficiale e dei portali camerali/directory.
-2. **Estrazione & Validazione Rigorosa:**
-   * **Partita IVA:** Estratta con priorità dal sito ufficiale e validata matematicamente tramite algoritmo **Luhn italiano** (11 cifre).
-   * **Contatti Aziendali:** Estrazione via Regex di `PEC`, `Email generica` (scartando domini di agenzie/portali terzi) e `Telefono` (solo prefissi fissi `0...` o mobili `3...` da 9-10 cifre, mai P.IVA).
+1. **Pulizia HTML Reale (`cleanHtmlToText`):** Prima di qualsiasi elaborazione o estrazione testuale, rimuove preventivamente tutti i tag `<script>`, `<style>`, `<svg>`, `<noscript>`, `<nav>` e `<header>` insieme al loro contenuto, normalizzando gli spazi multipli ed evitando concatenazioni di HTML grezzo.
+2. **Scraping Deterministico & Filtro Anti-Courtesy / Parked Page:**
+   * Interroga il sito ufficiale dell'azienda; se rileva firme di pagine parcheggiate o hosting in costruzione (es. `"website hosting by"`, `"dominio registrato"`, `"under construction"`, `"courtesy page"`, `"sito in manutenzione"`, `"register.it"`, `"aruba.it"`, `"si company"`) o se il testo pulito contiene meno di 40 parole, il sito viene marchiato come non attivo/parcheggiato (bloccando l'estrazione di contatti o P.IVA da quella pagina per evitare contatti di web agency) e viene segnalato esplicitamente nel contesto Ollama.
+   * In caso contrario, estrae dati strutturati e footer.
+3. **Ottimizzazione SERP & Deep-Fetch Selettivo delle Directory Italiane:**
+   * **Ricerca Web Multi-Motore ad Alta Efficienza:** Interroga prioritariamente Yahoo Search. Il fallback su DuckDuckGo HTML viene eseguito unicamente se Yahoo restituisce meno di 3 URL validi.
+   * **Deep-Fetch Selettivo di Portali Dati:** Dagli URL raccolti, individua fino a 2 URL reali appartenenti a portali e registri italiani (`ufficiocamerale.it`, `reportaziende.it`, `fatturatoitalia.it`, `registroimprese.it`, `paginegialle.it`), ne scarica la pagina con timeout breve (6s) e aggiunge il testo pulito (max 3000 caratteri ciascuno) al contesto prima dell'inferenza Ollama.
+4. **Estrazione & Validazione Rigorosa:**
+   * **Partita IVA:** Estratta con priorità dal sito ufficiale (se attivo) e validata matematicamente tramite algoritmo **Luhn italiano** (11 cifre).
+   * **Contatti Aziendali:** Estrazione via Regex di `PEC`, `Email generica` (scartando domini di agenzie/portali terzi) e `Telefono` (solo prefissi fissi `0...` o mobili `3...` da 9-10 cifre).
    * **Indirizzo & GPS:** Validazione anti-falso (scarto civici fittizi) e preservazione delle coordinate reali Overpass.
-3. **Audit Sicurezza Email & DNS (`EmailSecurityAuditService`):** Verifica nativa dei record `MX`, `SPF` e `DMARC` sul dominio aziendale per generare un gancio commerciale tecnico.
-4. **Calcolo Gap Score & Auto-Proposta Deal:**
+5. **Audit Sicurezza Email & DNS (`EmailSecurityAuditService`):** Verifica nativa dei record `MX`, `SPF` e `DMARC` sul dominio aziendale per generare un gancio commerciale tecnico.
+6. **Calcolo Gap Score & Auto-Proposta Deal:**
    * Valuta 3 assi (`Presenza Web`, `Social & Directory`, `Digitalizzazione & Sicurezza`).
    * Se il `Gap Score >= 35` e l'azienda mostra segnali di attività reale, genera automaticamente una proposta commerciale (`Deal`) nello stato `proposed`.
 
@@ -100,3 +106,18 @@ Ogni vista condivide l'header unificato **`KESTREL ENGINE`** con i contatori KPI
 
 * `GET /api/system/live` — Restituisce in JSON telemetria hardware RPi4, stato dei nodi esterni, stato dei 7 servizi di sistema, dimensione coda Redis (`queue_size`) e contatore job completati (`jobs_completed`).
 * `POST /api/nodes/telemetry` — Endpoint protetto da token per ricevere la telemetria dai nodi remoti della rete (MacBook M1, RPi4-8GB, NAS).
+
+---
+
+## 6. Flusso di Esportazione e Importazione CSV Aziende
+
+* **`GET /companies/export-csv` (`companies.export.csv`):**
+  * Rispetta i filtri attivi in anagrafica (`q`, `comune`, `settore`, `gap`).
+  * Genera un flusso CSV UTF-8 con BOM (`\xEF\xBB\xBF`) e separatore `;`.
+  * Colonne incluse: `id`, `ragione_sociale`, `forma_giuridica`, `p_iva`, `settore`, `nicchia_merceologica`, `indirizzo`, `sito_web`, `email_generica`, `pec`, `codice_sdi`, `telefono_centralino`, `stima_addetti`, `instagram`, `facebook`, `linkedin`, `whatsapp`, `referente_nome`, `referente_cognome`, `referente_ruolo`, `referente_email`, `referente_cellulare`, `note_campo`.
+* **`POST /companies/import-csv` (`companies.import.csv`):**
+  * Elabora il file CSV caricato tramite modale UI.
+  * **Logica Upsert:** Cerca l'azienda prima per ID, poi per Partita IVA (`p_iva`), poi per dominio del sito web normalizzato.
+  * **Protezione Dati Esistenti:** Non sovrascrive mai un campo non vuoto nel database con una cella vuota del CSV.
+  * **Integrazione Contatti:** Se sono presenti `referente_nome` e `referente_cognome`, crea o aggiorna il contatto (`Contact`) e lo collega all'azienda come `Decision Maker` primario (`is_primary = true`, `is_decision_maker = true`).
+  * Restituisce un riepilogo dettagliato in sessione (creati, aggiornati, scartati).

@@ -10,7 +10,7 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
     <div class="max-w-7xl mx-auto px-4 py-8 space-y-8">
         @include('partials.top-header')
-        @include('partials.top-header')
+        
 
         <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-xl px-5 py-3.5">
             <div class="flex items-center gap-2.5 text-xs text-slate-300">
